@@ -1,0 +1,39 @@
+services:
+  backend:
+    build:
+      context: ./backend
+      network: host
+    environment:
+      OPENCODE_API_KEY: ${OPENCODE_API_KEY:-}
+      OPENCODE_GO_API_KEY: ${OPENCODE_GO_API_KEY:-}
+      OPENAI: ${OPENAI:-}
+      OPENAI_API_URL: ${OPENAI_API_URL:-https://api.openai.com/v1/chat/completions}
+      OPENCODE_API_URL: ${OPENCODE_API_URL:-https://opencode.ai/zen/go/v1/chat/completions}
+      OPENCODE_MODEL: ${OPENCODE_MODEL:-qwen3.7-plus}
+      OPENCODE_TIMEOUT_SECONDS: ${OPENCODE_TIMEOUT_SECONDS:-90}
+      OPENCODE_CHECK_TIMEOUT_SECONDS: ${OPENCODE_CHECK_TIMEOUT_SECONDS:-60}
+      OPENCODE_ENABLE_CHECK_LLM: ${OPENCODE_ENABLE_CHECK_LLM:-true}
+    network_mode: host
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped
+
+  frontend:
+    build:
+      context: ./frontend
+      network: host
+    network_mode: host
+    depends_on:
+      backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:5173/health"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    restart: unless-stopped

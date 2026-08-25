@@ -1,6 +1,6 @@
 # Deutscher Schreibassistent
 
-Ein Duden-inspirierter Schreibassistent fuer deutsche Texte mit React/TypeScript im Frontend und FastAPI im Backend.
+Ein Duden-Mentor inspirierter Schreibassistent fuer deutsche Texte mit React/TypeScript im Frontend und FastAPI im Backend.
 
 ## Funktionen
 

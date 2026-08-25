@@ -1,0 +1,565 @@
+:root {
+  --canvas: #f2f4f7;
+  --surface: #ffffff;
+  --surface-2: #f6f7fa;
+  --ink: #171a21;
+  --ink-soft: #414855;
+  --ink-muted: #7b8290;
+  --line: #e5e8ee;
+  --line-strong: #ccd2dd;
+  --accent: #c81e2e;
+  --accent-strong: #a5161f;
+  --accent-tint: #fdeef0;
+  --shadow-sm: 0 1px 2px rgba(23, 26, 33, 0.05);
+  --shadow-md: 0 1px 2px rgba(23, 26, 33, 0.04), 0 16px 40px -20px rgba(23, 26, 33, 0.18);
+  --radius-lg: 14px;
+  --radius-md: 10px;
+  --radius-sm: 8px;
+  --font-ui: "IBM Plex Sans", system-ui, sans-serif;
+  --font-display: "Source Serif 4", Georgia, serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  --gutter: clamp(16px, 4vw, 32px);
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  color: var(--ink);
+  background-color: var(--canvas);
+  background-image: radial-gradient(rgba(23, 26, 33, 0.06) 1px, transparent 1px);
+  background-size: 22px 22px;
+  font-family: var(--font-ui);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+}
+
+::selection {
+  background: var(--accent-tint);
+}
+
+button,
+select,
+textarea {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+button:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.appShell {
+  min-height: 100vh;
+  padding: 20px var(--gutter) 48px;
+}
+
+/* ---------- Topbar ---------- */
+
+.toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin: -20px calc(var(--gutter) * -1) 0;
+  padding: 10px var(--gutter);
+  border-bottom: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.88);
+  backdrop-filter: blur(10px);
+}
+
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+}
+
+.brandMark {
+  display: grid;
+  width: 34px;
+  height: 34px;
+  place-items: center;
+  border-radius: 9px;
+  background: var(--accent);
+  color: #fff;
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 700;
+  box-shadow: var(--shadow-sm);
+}
+
+.brand p,
+.brand strong {
+  display: block;
+  margin: 0;
+  line-height: 1.25;
+}
+
+.brand p {
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+}
+
+.brand strong {
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.toolbarControls {
+  display: flex;
+  align-items: flex-end;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.toolbar label {
+  display: grid;
+  gap: 4px;
+}
+
+.toolbar label span {
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+}
+
+select,
+.counter,
+.iconButton,
+.docButton,
+.primaryButton,
+.darkButton {
+  min-height: 36px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--ink);
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+select {
+  min-width: 108px;
+  padding: 0 30px 0 12px;
+  appearance: none;
+  font-size: 13.5px;
+  font-weight: 500;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%237b8290' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+}
+
+select:hover {
+  border-color: var(--line-strong);
+}
+
+.modelSelect {
+  min-width: 188px;
+}
+
+.counter,
+.primaryButton,
+.darkButton,
+.exportGroup {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.counter {
+  height: 36px;
+  padding: 0 12px;
+  border-radius: 999px;
+  background: var(--surface-2);
+  color: var(--ink-soft);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.iconButton,
+.docButton {
+  display: inline-grid;
+  height: 36px;
+  min-width: 36px;
+  place-items: center;
+  padding: 0 9px;
+  color: var(--ink-soft);
+}
+
+.docButton {
+  padding: 0 11px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.iconButton:hover,
+.docButton:hover {
+  border-color: var(--line-strong);
+  background: var(--surface-2);
+  color: var(--ink);
+}
+
+.primaryButton,
+.darkButton {
+  padding: 0 14px;
+  font-weight: 600;
+}
+
+.primaryButton {
+  height: 38px;
+  padding: 0 18px;
+  border-color: transparent;
+  border-radius: 9px;
+  background: var(--accent);
+  color: #fff;
+  font-size: 14px;
+  box-shadow: 0 6px 16px -6px rgba(200, 30, 46, 0.45);
+}
+
+.primaryButton:hover:not(:disabled) {
+  background: var(--accent-strong);
+}
+
+.primaryButton:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.primaryButton:disabled {
+  box-shadow: none;
+}
+
+.darkButton {
+  height: 32px;
+  border-color: var(--ink);
+  border-radius: var(--radius-sm);
+  background: var(--ink);
+  color: #fff;
+  font-size: 13px;
+}
+
+.darkButton:hover:not(:disabled) {
+  background: #000;
+}
+
+.exportGroup {
+  gap: 6px;
+  margin-left: 4px;
+}
+
+.spin {
+  animation: spin 0.9s linear infinite;
+}
+
+/* ---------- Banners ---------- */
+
+.errorBanner,
+.statusBanner {
+  max-width: 1240px;
+  margin: 16px auto 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  padding: 10px 14px;
+  font-size: 13.5px;
+  font-weight: 600;
+  animation: bannerIn 0.25s ease;
+}
+
+.errorBanner {
+  border-color: #f3c2ca;
+  background: var(--accent-tint);
+  color: #8f1220;
+}
+
+.statusBanner {
+  background: var(--surface-2);
+  color: var(--ink-soft);
+}
+
+/* ---------- Workspace ---------- */
+
+.workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 372px;
+  gap: 18px;
+  align-items: start;
+  max-width: 1240px;
+  margin: 18px auto 0;
+}
+
+.panel {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  box-shadow: var(--shadow-sm);
+}
+
+.panelHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+
+.panelTitle {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+/* ---------- Editor ---------- */
+
+.editorCard {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  min-height: calc(100vh - 170px);
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+
+.editorCard:focus-within {
+  border-color: rgba(200, 30, 46, 0.4);
+  box-shadow: 0 0 0 3px rgba(200, 30, 46, 0.08), var(--shadow-md);
+}
+
+.textInput {
+  width: 100%;
+  padding: 22px 24px 28px;
+  resize: none;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--ink);
+  font-size: 16px;
+  line-height: 1.75;
+}
+
+.textInput::placeholder {
+  color: var(--ink-muted);
+}
+
+/* ---------- Side panel ---------- */
+
+.sidePanel {
+  position: sticky;
+  top: 76px;
+  display: grid;
+  grid-template-rows: auto minmax(300px, 1fr) auto;
+  gap: 16px;
+  max-height: calc(100vh - 96px);
+  overflow: auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+  padding-bottom: 2px;
+}
+
+.statsCard {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  padding: 4px 0;
+}
+
+.stat {
+  padding: 12px 16px;
+}
+
+.stat + .stat {
+  border-left: 1px solid var(--line);
+}
+
+.stat span {
+  display: block;
+  color: var(--ink-muted);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.14em;
+}
+
+.stat strong {
+  display: block;
+  margin-top: 5px;
+  font-family: var(--font-mono);
+  font-size: 20px;
+  font-weight: 600;
+}
+
+.resultCard {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+
+.previewText {
+  padding: 18px 20px 24px 21px;
+  border-left: 3px solid rgba(200, 30, 46, 0.35);
+  overflow: auto;
+  white-space: pre-wrap;
+  color: var(--ink);
+  font-family: var(--font-display);
+  font-size: 16px;
+  line-height: 1.8;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+
+.previewEmpty {
+  display: grid;
+  place-items: center;
+  gap: 10px;
+  margin: 16px 18px;
+  border: 1.5px dashed var(--line-strong);
+  border-radius: var(--radius-md);
+  padding: 30px 20px;
+  color: var(--ink-muted);
+  font-family: var(--font-ui);
+  font-size: 13.5px;
+  line-height: 1.55;
+  text-align: center;
+}
+
+.previewEmpty svg {
+  opacity: 0.65;
+}
+
+.explainCard {
+  padding: 15px 18px 18px;
+}
+
+.explainCard .panelTitle {
+  margin-bottom: 7px;
+}
+
+.explainCard p {
+  margin: 0;
+  color: var(--ink-soft);
+  font-size: 13.5px;
+  line-height: 1.65;
+}
+
+/* ---------- Legacy marks (ErrorHighlight) ---------- */
+
+.mark {
+  border: 0;
+  border-radius: 3px;
+  padding: 0 1px;
+  background: var(--accent-tint);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+}
+
+.mark-active {
+  outline: 2px solid var(--accent);
+}
+
+/* ---------- Motion ---------- */
+
+@keyframes spin {
+  to {
+    transform: rotate(1turn);
+  }
+}
+
+@keyframes bannerIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
+/* ---------- Responsive ---------- */
+
+@media (max-width: 1120px) {
+  .workspace {
+    grid-template-columns: 1fr;
+  }
+
+  .sidePanel {
+    position: static;
+    max-height: none;
+    grid-template-rows: auto auto auto;
+  }
+
+  .resultCard {
+    min-height: 320px;
+  }
+
+  .editorCard {
+    min-height: 52vh;
+  }
+}
+
+@media (max-width: 780px) {
+  .appShell {
+    padding: 14px 14px 32px;
+  }
+
+  .toolbar {
+    position: static;
+    margin: -14px -14px 0;
+    padding: 12px 14px;
+  }
+
+  .toolbarControls {
+    width: 100%;
+    align-items: stretch;
+  }
+
+  .toolbarControls > label {
+    flex: 1 1 44%;
+  }
+
+  .toolbarControls > label select {
+    width: 100%;
+  }
+
+  .counter,
+  .exportGroup {
+    display: none;
+  }
+
+  .textInput,
+  .previewText {
+    font-size: 15.5px;
+  }
+}
