@@ -19,19 +19,24 @@ Ein Duden-Mentor inspirierter Schreibassistent fuer deutsche Texte mit React/Typ
 ```bash
 cd backend
 python3 -m pip install -r requirements.txt
-python3 -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+python3 -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8618
 ```
 
-Die API ist danach unter `http://127.0.0.1:8000` erreichbar. FastAPI stellt die Dokumentation unter `/docs` bereit.
+Die API ist danach unter `http://127.0.0.1:8618` erreichbar. FastAPI stellt die Dokumentation unter `/docs` bereit.
+
+Die Ports sind bewusst untypisch gewaehlt, damit sie nicht mit Standardports anderer Tools kollidieren (z. B. Next.js/React `3000`, Flask `5000`, Vite `5173`, Django/FastAPI `8000`):
+
+- Backend (FastAPI): `8618`
+- Frontend (Vite dev / nginx): `8619`
 
 ## Mit Docker starten
 
 Das Projekt nutzt zwei Container:
 
-- `backend`: FastAPI + Python unter Port `8000` im Compose-Netzwerk
+- `backend`: FastAPI + Python unter Port `8618` im Compose-Netzwerk
 - `frontend`: nginx liefert den React-Build aus und proxyt `/api` zum Backend
 
-Diese Trennung haelt Python- und Node-Builds sauber getrennt und bildet die spaetere Produktionsstruktur besser ab als ein einzelner All-in-one-Container. Beide Container nutzen Host-Networking: FastAPI hoert auf `127.0.0.1:8000`, nginx hoert auf `127.0.0.1:5173` und proxyt `/api` zu `127.0.0.1:8000`. Das vermeidet Docker-Bridge-Probleme beim OpenCode-Zugriff.
+Diese Trennung haelt Python- und Node-Builds sauber getrennt und bildet die spaetere Produktionsstruktur besser ab als ein einzelner All-in-one-Container. Beide Container nutzen Host-Networking: FastAPI hoert auf `127.0.0.1:8618`, nginx hoert auf `127.0.0.1:8619` und proxyt `/api` zu `127.0.0.1:8618`. Das vermeidet Docker-Bridge-Probleme beim OpenCode-Zugriff.
 
 ```bash
 cp .env.example .env
@@ -39,7 +44,7 @@ cp .env.example .env
 docker compose up --build
 ```
 
-Die App ist danach unter `http://localhost:5173` erreichbar. Der Browser spricht nur nginx an; nginx leitet `/api/*` intern an FastAPI weiter.
+Die App ist danach unter `http://localhost:8619` erreichbar. Der Browser spricht nur nginx an; nginx leitet `/api/*` intern an FastAPI weiter.
 
 Nuetzliche Befehle:
 
@@ -73,7 +78,7 @@ npm install
 npm run dev
 ```
 
-Das Frontend laeuft standardmaessig unter `http://localhost:5173` und nutzt `http://localhost:8000` als API. Fuer eine andere API-Basis kann `VITE_API_BASE` gesetzt werden.
+Das Frontend laeuft standardmaessig unter `http://localhost:8619` und nutzt `http://localhost:8618` als API. Fuer eine andere API-Basis kann `VITE_API_BASE` gesetzt werden.
 
 ## Produktionsbuild
 

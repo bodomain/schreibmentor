@@ -41,13 +41,13 @@ if [ ! -d node_modules ]; then
   npm install --silent
 fi
 
-echo "[start] Backend:  http://127.0.0.1:8000 (docs: /docs)"
-echo "[start] Frontend: http://localhost:5173"
+echo "[start] Backend:  http://127.0.0.1:8618 (docs: /docs)"
+echo "[start] Frontend: http://localhost:8619"
 echo "[start] Press Ctrl+C to stop."
 
 (
   cd ../backend
-  exec .venv/bin/python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+  exec .venv/bin/python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8618
 ) &
 BACKEND_PID=$!
 

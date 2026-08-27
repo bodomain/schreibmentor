@@ -23,6 +23,11 @@ export interface ModelOption {
   id: OpenCodeModel;
 }
 
+export interface TextRevision {
+  original: string;
+  corrected: string;
+}
+
 export interface Issue {
   id: string;
   start: number;

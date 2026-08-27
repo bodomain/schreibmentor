@@ -1,13 +1,41 @@
-import { useRef, useState } from "react";
-import type { CheckResponse, Locale, OpenCodeModel, WritingStyle } from "./types";
+import { useRef, useState, useEffect } from "react";
+import type { CheckResponse, Locale, OpenCodeModel, TextRevision, WritingStyle } from "./types";
 import { checkText } from "./services/api";
 import { TextEditor } from "./components/TextEditor";
 import { Toolbar } from "./components/Toolbar";
 import { SuggestionPanel } from "./components/SuggestionPanel";
-import { modelOptions } from "./modelOptions";
+import { DEFAULT_MODEL, modelOptions } from "./modelOptions";
 
 const starterText =
   "Das ist ein sehr sehr wichtiger Text, der eigentlich zeigen soll, wie gut dieser Schreibassistent funktioniert. Im Vorraus prüft er Standart-Fehler und macht Vorschläge.";
+
+const INITIAL_SPLIT = 0.62;
+const MIN_SPLIT = 0.25;
+const MAX_SPLIT = 0.85;
+
+function getStoredSplit(): number {
+  if (typeof window === "undefined") return INITIAL_SPLIT;
+  try {
+    const stored = localStorage.getItem("splitRatio");
+    if (stored) {
+      const parsed = parseFloat(stored);
+      if (!Number.isNaN(parsed) && parsed >= MIN_SPLIT && parsed <= MAX_SPLIT) {
+        return parsed;
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return INITIAL_SPLIT;
+}
+
+function storeSplit(ratio: number) {
+  try {
+    localStorage.setItem("splitRatio", String(ratio));
+  } catch {
+    // ignore
+  }
+}
 
 function computeStats(value: string) {
   const words = value.trim() ? value.trim().split(/\s+/).length : 0;
@@ -19,7 +47,7 @@ export function App() {
   const [text, setText] = useState(starterText);
   const [locale, setLocale] = useState<Locale>("DE");
   const [style, setStyle] = useState<WritingStyle>("Neutral");
-  const [model, setModel] = useState<OpenCodeModel>("opencode-go/qwen3.7-plus");
+  const [model, setModel] = useState<OpenCodeModel>(DEFAULT_MODEL);
   const [analysis, setAnalysis] = useState<CheckResponse>({
     corrected_text: "",
     explanation: "Noch keine Prüfung gestartet. Schreibe oder füge einen Text ein und klicke auf „Prüfen“.",
@@ -28,13 +56,51 @@ export function App() {
   const [undoStack, setUndoStack] = useState<string[]>([]);
   const [redoStack, setRedoStack] = useState<string[]>([]);
   const [isChecking, setIsChecking] = useState(false);
+  const [revision, setRevision] = useState<TextRevision | null>(null);
   const [error, setError] = useState<string | undefined>();
   const [statusMessage, setStatusMessage] = useState<string | undefined>();
+  const [splitRatio, setSplitRatio] = useState<number>(getStoredSplit);
+  const [isResizing, setIsResizing] = useState(false);
   const lastCheckTriggerAt = useRef(0);
+
+  useEffect(() => {
+    storeSplit(splitRatio);
+  }, [splitRatio]);
+
+  function handleResizeStart(event: React.PointerEvent) {
+    event.preventDefault();
+    setIsResizing(true);
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+  }
+
+  useEffect(() => {
+    if (!isResizing) return;
+    function onPointerMove(event: PointerEvent) {
+      const container = document.querySelector(".workspace") as HTMLElement;
+      if (!container) return;
+      const rect = container.getBoundingClientRect();
+      const newRatio = (event.clientX - rect.left) / rect.width;
+      const clamped = Math.max(MIN_SPLIT, Math.min(MAX_SPLIT, newRatio));
+      setSplitRatio(clamped);
+    }
+    function onPointerUp() {
+      setIsResizing(false);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+    }
+    document.addEventListener("pointermove", onPointerMove);
+    document.addEventListener("pointerup", onPointerUp);
+    return () => {
+      document.removeEventListener("pointermove", onPointerMove);
+      document.removeEventListener("pointerup", onPointerUp);
+    };
+  }, [isResizing]);
 
   function commitText(nextText: string) {
     setUndoStack((stack) => [...stack.slice(-24), text]);
     setRedoStack([]);
+    setRevision(null);
     setText(nextText);
   }
 
@@ -46,6 +112,11 @@ export function App() {
     try {
       const payload = await checkText(nextText, locale, style, model);
       setAnalysis(payload);
+      setRevision(
+        payload.corrected_text && payload.corrected_text !== nextText
+          ? { original: nextText, corrected: payload.corrected_text }
+          : null,
+      );
       setStatusMessage("Prüfung abgeschlossen.");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Unbekannter Fehler");
@@ -120,14 +191,32 @@ export function App() {
       {statusMessage && !error && <div className="statusBanner">{statusMessage}</div>}
 
       <section className="workspace">
-        <TextEditor text={text} onTextChange={commitText} />
-        <SuggestionPanel
-          explanation={analysis.explanation}
-          correctedText={analysis.corrected_text}
-          isChecking={isChecking}
-          stats={computeStats(text)}
-          onUseCorrection={() => commitText(analysis.corrected_text)}
-        />
+        <div className="editorPane" style={{ flex: `${splitRatio} 1 0%` }}>
+          <TextEditor text={text} onTextChange={commitText} onCheck={triggerCheckFromButton} />
+        </div>
+        <div
+          className="resizeHandle"
+          onPointerDown={handleResizeStart}
+          aria-label="Bereiche vergrößern/verkleinern"
+          role="separator"
+          aria-orientation="vertical"
+          tabIndex={0}
+        >
+          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
+            <line x1="12" y1="4" x2="12" y2="20" />
+            <line x1="8" y1="12" x2="16" y2="12" />
+          </svg>
+        </div>
+        <aside className="sidePanel" style={{ flex: `${1 - splitRatio} 1 0%` }}>
+          <SuggestionPanel
+            explanation={analysis.explanation}
+            correctedText={analysis.corrected_text}
+            isChecking={isChecking}
+            revision={revision}
+            stats={computeStats(text)}
+            onUseCorrection={() => commitText(analysis.corrected_text)}
+          />
+        </aside>
       </section>
     </main>
   );

@@ -1,4 +1,5 @@
-import { Download, FileText, Loader2, Redo2, SearchCheck, Undo2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Download, FileText, Loader2, Redo2, SearchCheck, Settings, Undo2 } from "lucide-react";
 import type { Locale, ModelOption, OpenCodeModel, WritingStyle } from "../types";
 
 interface ToolbarProps {
@@ -38,6 +39,27 @@ export function Toolbar({
   onRedo,
   onExport,
 }: ToolbarProps) {
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const settingsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!settingsOpen) return;
+    function handlePointerDown(event: PointerEvent) {
+      if (settingsRef.current && !settingsRef.current.contains(event.target as Node)) {
+        setSettingsOpen(false);
+      }
+    }
+    function handleKeyDown(event: KeyboardEvent) {
+      if (event.key === "Escape") setSettingsOpen(false);
+    }
+    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("keydown", handleKeyDown);
+    return () => {
+      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("keydown", handleKeyDown);
+    };
+  }, [settingsOpen]);
+
   return (
     <header className="toolbar">
       <div className="brand">
@@ -49,20 +71,36 @@ export function Toolbar({
       </div>
 
       <div className="toolbarControls">
-        <label>
-          <span>Modell</span>
-          <select
-            className="modelSelect"
-            value={model}
-            onChange={(event) => onModelChange(event.target.value as OpenCodeModel)}
+        <div className="settingsGroup" ref={settingsRef}>
+          <button
+            type="button"
+            className={`iconButton settingsToggle${settingsOpen ? " settingsToggleActive" : ""}`}
+            onClick={() => setSettingsOpen((open) => !open)}
+            title={`Einstellungen – Modell: ${models.find((option) => option.id === model)?.displayName ?? model}`}
+            aria-haspopup="true"
+            aria-expanded={settingsOpen}
           >
-            {models.map((option) => (
-              <option key={option.id} value={option.id}>
-                {option.displayName}
-              </option>
-            ))}
-          </select>
-        </label>
+            <Settings size={16} />
+          </button>
+          {settingsOpen && (
+            <div className="settingsMenu">
+              <label>
+                <span>Modell</span>
+                <select
+                  className="modelSelect"
+                  value={model}
+                  onChange={(event) => onModelChange(event.target.value as OpenCodeModel)}
+                >
+                  {models.map((option) => (
+                    <option key={option.id} value={option.id}>
+                      {option.displayName}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
+          )}
+        </div>
 
         <label>
           <span>Variante</span>
