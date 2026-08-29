@@ -7,8 +7,8 @@ from typing import Any
 import httpx
 from dotenv import load_dotenv
 
-from app.models.schemas import Issue
-from app.prompts.analysis import ANALYSIS_PROMPT
+from app.models.schemas import EditorialComment, Issue
+from app.prompts.analysis import ANALYSIS_PROMPT, editorial_prompt, orthography_prompt
 from app.services.text_processor import make_issue
 
 
@@ -47,11 +47,11 @@ class OpenCodeClient:
             return bool(self.openai_api_key)
         return bool(self.opencode_api_key)
 
-    async def analyze(self, text: str, locale: str, style: str, timeout_seconds: float | None = None) -> list[Issue]:
+    async def analyze(self, text: str, language: str, style: str, timeout_seconds: float | None = None) -> list[Issue]:
         if not self._is_configured(self.model):
             return []
 
-        prompt = ANALYSIS_PROMPT.format(text=text, locale=locale, style=style)
+        prompt = ANALYSIS_PROMPT.format(text=text, language=language, style=style)
         timeout = timeout_seconds if timeout_seconds is not None else self.timeout
         url, key, bare_model = self._resolve_endpoint(self.model)
         async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=5)) as client:
@@ -84,14 +84,19 @@ class OpenCodeClient:
         text: str,
         model: str | None = None,
         timeout_seconds: float | None = None,
+        language: str = "DE",
+        target_language: str | None = None,
+        style: str = "Neutral",
     ) -> tuple[str, str]:
         if not self._is_configured(model):
-            return text, "Kein LLM konfiguriert; der Text wurde unveraendert zurueckgegeben."
+            raise RuntimeError("Kein LLM für die Orthografieprüfung konfiguriert.")
 
-        prompt = (
-            "Pruefe die Orthographie. Gebe die korrigierte Fassung zurueck und eine kurze "
-            "Erlaeuterung der Korrekturen.\n\n"
-            f"Text:\n{text}"
+        resolved_target = target_language or language
+        prompt = orthography_prompt(
+            text=text,
+            source_language=language,
+            target_language=resolved_target,
+            style=style,
         )
         timeout = timeout_seconds if timeout_seconds is not None else self.timeout
         url, key, bare_model = self._resolve_endpoint(model)
@@ -105,8 +110,10 @@ class OpenCodeClient:
                         {
                             "role": "system",
                             "content": (
-                                "Du bist ein deutscher Orthografie-Korrektor. Antworte ausschliesslich "
-                                "mit JSON im Format {\"corrected_text\":\"...\",\"explanation\":\"...\"}."
+                                f"Du korrigierst einen Text von {language} nach {resolved_target}. "
+                                "Bei unterschiedlichen Sprachen lieferst du eine korrigierte, natürliche Übersetzung. "
+                                "Antworte ausschließlich mit JSON im Format "
+                                "{\"corrected_text\":\"...\",\"explanation\":\"...\"}."
                             ),
                         },
                         {"role": "user", "content": prompt},
@@ -119,11 +126,64 @@ class OpenCodeClient:
             response.raise_for_status()
             return normalize_orthography_response(response.json(), text)
 
+    async def proofread(
+        self,
+        text: str,
+        language: str,
+        target_language: str | None,
+        style: str,
+        model: str | None = None,
+        timeout_seconds: float | None = None,
+    ) -> tuple[str, str, list[EditorialComment]]:
+        if not self._is_configured(model):
+            raise RuntimeError("Kein LLM für das Lektorat konfiguriert.")
+
+        resolved_target = target_language or language
+        prompt = editorial_prompt(
+            text=text,
+            source_language=language,
+            target_language=resolved_target,
+            style=style,
+        )
+        timeout = timeout_seconds if timeout_seconds is not None else self.timeout
+        url, key, bare_model = self._resolve_endpoint(model)
+        async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=5)) as client:
+            response = await client.post(
+                url,
+                headers={"Authorization": f"Bearer {key}"},
+                json={
+                    "model": bare_model,
+                    "messages": [
+                        {
+                            "role": "system",
+                            "content": (
+                                f"Du lektorierst einen Text von {language} nach {resolved_target}. "
+                                "Bei unterschiedlichen Sprachen lieferst du eine lektorierte, natürliche Übersetzung. "
+                                "Bewahre Inhalt und Fakten, verbessere aber Ausdruck, Stil und Lesbarkeit. "
+                                "Antworte ausschließlich mit JSON im vorgegebenen Format."
+                            ),
+                        },
+                        {"role": "user", "content": prompt},
+                    ],
+                    "temperature": temperature_for_editorial_model(bare_model),
+                    "max_tokens": 3200,
+                    "response_format": {"type": "json_object"},
+                },
+            )
+            response.raise_for_status()
+            return normalize_editorial_response(response.json(), text)
+
 
 def temperature_for_model(model: str) -> float:
     if model.startswith("kimi-"):
         return 1
     return 0.1
+
+
+def temperature_for_editorial_model(model: str) -> float:
+    if model.startswith("kimi-"):
+        return 1
+    return 0.25
 
 
 def normalize_issues(payload: dict[str, Any] | list[Any], text: str) -> list[Issue]:
@@ -164,6 +224,41 @@ def normalize_orthography_response(payload: dict[str, Any] | list[Any], fallback
         or "Keine Erlaeuterung erhalten."
     )
     return str(corrected), str(explanation)
+
+
+def normalize_editorial_response(
+    payload: dict[str, Any] | list[Any],
+    fallback_text: str,
+) -> tuple[str, str, list[EditorialComment]]:
+    content = _extract_content(payload)
+    parsed = _loads_json(content) if isinstance(content, str) else content
+    if not isinstance(parsed, dict):
+        return fallback_text, "Die LLM-Antwort konnte nicht strukturiert ausgewertet werden.", []
+
+    corrected, explanation = normalize_orthography_response(parsed, fallback_text)
+    raw_comments = parsed.get("comments") or parsed.get("Kommentare") or parsed.get("suggestions") or []
+    if not isinstance(raw_comments, list):
+        raw_comments = []
+
+    comments: list[EditorialComment] = []
+    for raw in raw_comments[:6]:
+        if not isinstance(raw, dict):
+            continue
+        category = _coerce(
+            raw.get("category") or raw.get("Kategorie"),
+            {"ausdruck": "Ausdruck", "stil": "Stil", "lesbarkeit": "Lesbarkeit"},
+            "Stil",
+        )
+        comments.append(
+            EditorialComment(
+                category=category,  # type: ignore[arg-type]
+                title=str(raw.get("title") or raw.get("Titel") or "Formulierung schärfen"),
+                comment=str(raw.get("comment") or raw.get("Kommentar") or raw.get("explanation") or ""),
+                original=str(raw.get("original") or raw.get("Original") or ""),
+                suggestion=str(raw.get("suggestion") or raw.get("Vorschlag") or ""),
+            )
+        )
+    return corrected, explanation, comments
 
 
 def _extract_content(payload: dict[str, Any] | list[Any]) -> Any:

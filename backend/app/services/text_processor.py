@@ -4,10 +4,10 @@ import hashlib
 import html
 import re
 
-from app.models.schemas import Issue, Locale, WritingStyle
+from app.models.schemas import EditorialComment, Issue, Language, WritingStyle
 
 
-COMMON_REPLACEMENTS = {
+GERMAN_REPLACEMENTS = {
     "das daß": "das dass",
     "Standart": "Standard",
     "Packet": "Paket",
@@ -37,6 +37,17 @@ COMMON_REPLACEMENTS = {
     "im vorraus": "im Voraus",
 }
 
+ENGLISH_REPLACEMENTS = {
+    "recieve": "receive",
+    "definately": "definitely",
+    "seperate": "separate",
+    "accomodate": "accommodate",
+    "occured": "occurred",
+    "alot": "a lot",
+    "wich": "which",
+    "teh": "the",
+}
+
 SYNONYMS = {
     "gut": ["solide", "ueberzeugend", "gelungen", "stark"],
     "schlecht": ["mangelhaft", "schwach", "unzureichend"],
@@ -47,7 +58,7 @@ SYNONYMS = {
     "text": ["Beitrag", "Abschnitt", "Manuskript"],
 }
 
-FILLER_WORDS = {
+GERMAN_FILLER_WORDS = {
     "eigentlich",
     "irgendwie",
     "quasi",
@@ -56,6 +67,15 @@ FILLER_WORDS = {
     "wirklich",
     "sehr",
     "ziemlich",
+}
+
+ENGLISH_FILLER_WORDS = {
+    "actually",
+    "basically",
+    "just",
+    "really",
+    "very",
+    "somewhat",
 }
 
 CATEGORY_PREFIX = {
@@ -97,10 +117,12 @@ def make_issue(
     )
 
 
-def analyze_text(text: str, locale: Locale, style: WritingStyle) -> list[Issue]:
+def analyze_text(text: str, language: Language, style: WritingStyle) -> list[Issue]:
     issues: list[Issue] = []
+    replacements = ENGLISH_REPLACEMENTS if language == Language.en else GERMAN_REPLACEMENTS
+    filler_words = ENGLISH_FILLER_WORDS if language == Language.en else GERMAN_FILLER_WORDS
 
-    for wrong, right in COMMON_REPLACEMENTS.items():
+    for wrong, right in replacements.items():
         for match in re.finditer(re.escape(wrong), text, flags=re.IGNORECASE):
             suggestion = _match_case(match.group(0), right)
             issues.append(
@@ -113,7 +135,7 @@ def analyze_text(text: str, locale: Locale, style: WritingStyle) -> list[Issue]:
                     f"Moegliche Schreibweise: {suggestion}",
                     f"'{match.group(0)}' ist haeufig eine fehlerhafte oder veraltete Schreibweise.",
                     [suggestion],
-                    "Die vorgeschlagene Form entspricht der gaengigen deutschen Standardschreibung.",
+                    "Die vorgeschlagene Form entspricht der Standardschreibung der gewählten Sprache.",
                 )
             )
 
@@ -151,29 +173,30 @@ def analyze_text(text: str, locale: Locale, style: WritingStyle) -> list[Issue]:
             )
         )
 
-    for match in re.finditer(
-        r"\b(der|die|das|ein|eine|einen|einem|einer|dem|den)\s+([a-zäöüß]{4,})\b",
-        text,
-        flags=re.IGNORECASE,
-    ):
-        word_start = match.start(2)
-        word = match.group(2)
-        has_known_spelling_fix = any(word.lower() == wrong.lower() for wrong in COMMON_REPLACEMENTS)
-        if word in FILLER_WORDS or has_known_spelling_fix:
-            continue
-        issues.append(
-            make_issue(
-                text,
-                word_start,
-                word_start + len(word),
-                "Grammatik",
-                "Warnung",
-                "Moegliches Nomen klein geschrieben",
-                f"'{word}' steht nach einem Artikel und koennte ein Nomen sein.",
-                [word[:1].upper() + word[1:]],
-                "Nomen werden im Deutschen grossgeschrieben.",
+    if language == Language.de:
+        for match in re.finditer(
+            r"\b(der|die|das|ein|eine|einen|einem|einer|dem|den)\s+([a-zäöüß]{4,})\b",
+            text,
+            flags=re.IGNORECASE,
+        ):
+            word_start = match.start(2)
+            word = match.group(2)
+            has_known_spelling_fix = any(word.lower() == wrong.lower() for wrong in replacements)
+            if word in filler_words or has_known_spelling_fix:
+                continue
+            issues.append(
+                make_issue(
+                    text,
+                    word_start,
+                    word_start + len(word),
+                    "Grammatik",
+                    "Warnung",
+                    "Moegliches Nomen klein geschrieben",
+                    f"'{word}' steht nach einem Artikel und koennte ein Nomen sein.",
+                    [word[:1].upper() + word[1:]],
+                    "Nomen werden im Deutschen grossgeschrieben.",
+                )
             )
-        )
 
     for match in re.finditer(r"\b[A-Za-zÄÖÜäöüß]+ ,", text):
         issues.append(
@@ -190,7 +213,7 @@ def analyze_text(text: str, locale: Locale, style: WritingStyle) -> list[Issue]:
             )
         )
 
-    for match in re.finditer(r"\b(" + "|".join(map(re.escape, FILLER_WORDS)) + r")\b", text, re.IGNORECASE):
+    for match in re.finditer(r"\b(" + "|".join(map(re.escape, filler_words)) + r")\b", text, re.IGNORECASE):
         issues.append(
             make_issue(
                 text,
@@ -217,24 +240,8 @@ def analyze_text(text: str, locale: Locale, style: WritingStyle) -> list[Issue]:
                     "Warnung",
                     "Sehr langer Satz",
                     "Lange Saetze erschweren die Lesbarkeit.",
-                    [_shorten_sentence(sentence, style)],
+                    [_shorten_sentence(sentence, style, language)],
                     "Eine kuerzere Struktur hilft Leserinnen und Lesern, den Kern schneller zu erfassen.",
-                )
-            )
-
-    if locale == Locale.ch:
-        for match in re.finditer("ß", text):
-            issues.append(
-                make_issue(
-                    text,
-                    match.start(),
-                    match.end(),
-                    "Rechtschreibung",
-                    "Fehler",
-                    "Schweizer Rechtschreibung",
-                    "In der Schweizer Standardschreibung wird 'ss' statt 'ß' verwendet.",
-                    ["ss"],
-                    "Die CH-Variante ersetzt das Eszett durch Doppel-s.",
                 )
             )
 
@@ -286,8 +293,95 @@ def text_stats(text: str) -> dict[str, int]:
     }
 
 
-def rephrase_variants(text: str, style: WritingStyle) -> list[str]:
+def editorial_review(
+    text: str,
+    language: Language,
+    style: WritingStyle,
+) -> tuple[str, str, list[EditorialComment]]:
+    """Provide a conservative local fallback when no editorial LLM is available."""
+    revised = text
+    comments: list[EditorialComment] = []
+
+    intensifier_pattern = r"\bvery\s+very\b" if language == Language.en else r"\bsehr\s+sehr\b"
+    intensifier_replacement = "especially" if language == Language.en else "besonders"
+    repeated_intensifier = re.compile(intensifier_pattern, flags=re.IGNORECASE)
+    if match := repeated_intensifier.search(revised):
+        replacement = _match_case(match.group(0), intensifier_replacement)
+        comments.append(
+            EditorialComment(
+                category="Ausdruck",
+                title="Verstärkung präzisieren",
+                comment="Die direkte Wiederholung wirkt mündlich und schwächt die Aussage.",
+                original=match.group(0),
+                suggestion=replacement,
+            )
+        )
+        revised = repeated_intensifier.sub(replacement, revised)
+        if language == Language.en:
+            revised = re.sub(r"\ba\s+especially\b", "an especially", revised, flags=re.IGNORECASE)
+
+    removable_fillers = (
+        ("actually", "basically", "somewhat")
+        if language == Language.en
+        else ("eigentlich", "quasi", "sozusagen")
+    )
+    for filler in removable_fillers:
+        pattern = re.compile(rf"\b{re.escape(filler)}\b\s*", flags=re.IGNORECASE)
+        if match := pattern.search(revised):
+            comments.append(
+                EditorialComment(
+                    category="Stil",
+                    title="Füllwort streichen",
+                    comment=f"„{match.group(0).strip()}“ relativiert die Aussage, ohne zusätzliche Information zu liefern.",
+                    original=match.group(0).strip(),
+                    suggestion="Wort streichen",
+                )
+            )
+            revised = pattern.sub("", revised)
+
+    revised = re.sub(r"\s+([,.;:!?])", r"\1", revised)
+    revised = re.sub(r" {2,}", " ", revised)
+    local_issues = analyze_text(revised, language, style)
+    revised, applied = corrected_text(revised, local_issues)
+
+    for _, sentence in _sentences(revised):
+        if len(re.findall(r"\w+", sentence)) <= 28:
+            continue
+        comments.append(
+            EditorialComment(
+                category="Lesbarkeit",
+                title="Satz entlasten",
+                comment="Der Satz bündelt viele Informationen. Zwei kürzere Sätze erleichtern das Erfassen.",
+                original=sentence,
+                suggestion=_shorten_sentence(sentence, style, language),
+            )
+        )
+        break
+
+    changes = len(comments) + len(applied)
+    if changes:
+        explanation = (
+            "Die Fassung wurde sprachlich gestrafft und auf eindeutige Fehler geprüft. "
+            "Die Kommentare markieren die wichtigsten Entscheidungen des lokalen Lektorats."
+        )
+    else:
+        explanation = (
+            "Das lokale Lektorat hat keine eindeutigen Verbesserungen gefunden. "
+            "Mit einem konfigurierten LLM erhältst du eine weitergehende stilistische Analyse."
+        )
+    return revised, explanation, comments[:6]
+
+
+def rephrase_variants(text: str, style: WritingStyle, language: Language) -> list[str]:
     compact = re.sub(r"\s+", " ", text).strip()
+    if language == Language.en:
+        if style == WritingStyle.formal:
+            return [compact, f"It should be noted that {compact[:1].lower() + compact[1:]}", compact.replace("get", "receive")]
+        if style == WritingStyle.casual:
+            return [compact.replace("however", "but"), f"In short: {compact}", compact]
+        if style == WritingStyle.academic:
+            return [f"From an analytical perspective, {compact[:1].lower() + compact[1:]}", compact.replace("important", "significant"), compact]
+        return [compact, _replace_words(compact, {"very": "", "really": ""}), f"More precisely: {compact}"]
     if style == WritingStyle.formal:
         return [
             f"{compact}",
@@ -317,12 +411,15 @@ def _sentences(text: str) -> list[tuple[int, str]]:
     return [(match.start(), match.group(0).strip()) for match in re.finditer(r"[^.!?]+[.!?]?", text)]
 
 
-def _shorten_sentence(sentence: str, style: WritingStyle) -> str:
+def _shorten_sentence(sentence: str, style: WritingStyle, language: Language) -> str:
     clean = html.unescape(sentence.strip())
     parts = re.split(r",\s+|;\s+", clean, maxsplit=1)
     if len(parts) > 1:
         return f"{parts[0].strip()}. {parts[1].strip()}"
-    prefix = "Praeziser: " if style != WritingStyle.academic else "Kuerzer formuliert: "
+    if language == Language.en:
+        prefix = "More precisely: " if style != WritingStyle.academic else "In concise terms: "
+    else:
+        prefix = "Praeziser: " if style != WritingStyle.academic else "Kuerzer formuliert: "
     return prefix + clean
 
 

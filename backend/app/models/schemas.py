@@ -4,10 +4,9 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 
-class Locale(str, Enum):
+class Language(str, Enum):
     de = "DE"
-    at = "AT"
-    ch = "CH"
+    en = "EN"
 
 
 class WritingStyle(str, Enum):
@@ -15,6 +14,11 @@ class WritingStyle(str, Enum):
     formal = "Formell"
     casual = "Locker"
     academic = "Akademisch"
+
+
+class AnalysisMode(str, Enum):
+    check = "Prüfen"
+    edit = "Lektorieren"
 
 
 class OpenCodeModel(str, Enum):
@@ -40,9 +44,11 @@ Severity = Literal["Fehler", "Warnung", "Vorschlag"]
 
 class CheckRequest(BaseModel):
     text: str = Field(default="", max_length=50_000)
-    locale: Locale = Locale.de
+    source_language: Language = Language.de
+    target_language: Language = Language.de
     style: WritingStyle = WritingStyle.neutral
     model: OpenCodeModel = OpenCodeModel.qwen37_plus
+    mode: AnalysisMode = AnalysisMode.check
 
 
 class Issue(BaseModel):
@@ -57,14 +63,25 @@ class Issue(BaseModel):
     rationale: str
 
 
+class EditorialComment(BaseModel):
+    category: Literal["Ausdruck", "Stil", "Lesbarkeit"]
+    title: str
+    comment: str
+    original: str = ""
+    suggestion: str = ""
+
+
 class CheckResponse(BaseModel):
     corrected_text: str
     explanation: str
     stats: dict[str, int]
+    comments: list[EditorialComment] = Field(default_factory=list)
 
 
-class CorrectRequest(CheckRequest):
-    pass
+class CorrectRequest(BaseModel):
+    text: str = Field(default="", max_length=50_000)
+    language: Language = Language.de
+    style: WritingStyle = WritingStyle.neutral
 
 
 class CorrectResponse(BaseModel):
@@ -75,6 +92,7 @@ class CorrectResponse(BaseModel):
 class RephraseRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=5_000)
     style: WritingStyle = WritingStyle.neutral
+    language: Language = Language.de
 
 
 class RephraseResponse(BaseModel):
@@ -84,3 +102,12 @@ class RephraseResponse(BaseModel):
 class SynonymResponse(BaseModel):
     word: str
     synonyms: list[str]
+
+
+class TranscribeResponse(BaseModel):
+    text: str
+
+
+class SpeechRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=4_096)
+    language: Language = Language.de

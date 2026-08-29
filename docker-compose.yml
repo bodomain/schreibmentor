@@ -8,6 +8,10 @@ services:
       OPENCODE_GO_API_KEY: ${OPENCODE_GO_API_KEY:-}
       OPENAI: ${OPENAI:-}
       OPENAI_API_URL: ${OPENAI_API_URL:-https://api.openai.com/v1/chat/completions}
+      OPENAI_TTS_API_URL: ${OPENAI_TTS_API_URL:-https://api.openai.com/v1/audio/speech}
+      OPENAI_TTS_MODEL: ${OPENAI_TTS_MODEL:-gpt-4o-mini-tts}
+      OPENAI_TTS_VOICE: ${OPENAI_TTS_VOICE:-marin}
+      OPENAI_TTS_TIMEOUT_SECONDS: ${OPENAI_TTS_TIMEOUT_SECONDS:-90}
       OPENCODE_API_URL: ${OPENCODE_API_URL:-https://opencode.ai/zen/go/v1/chat/completions}
       OPENCODE_MODEL: ${OPENCODE_MODEL:-qwen3.7-plus}
       OPENCODE_TIMEOUT_SECONDS: ${OPENCODE_TIMEOUT_SECONDS:-90}

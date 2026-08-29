@@ -1,5 +1,7 @@
-export type Locale = "DE" | "AT" | "CH";
+export type Language = "DE" | "EN";
+export type LanguageDirection = "DE-DE" | "EN-EN" | "DE-EN" | "EN-DE";
 export type WritingStyle = "Neutral" | "Formell" | "Locker" | "Akademisch";
+export type AnalysisMode = "Prüfen" | "Lektorieren";
 export type OpenCodeModel =
   | "opencode-go/glm-5.2"
   | "opencode-go/glm-5.1"
@@ -48,4 +50,13 @@ export interface CheckResponse {
     words: number;
     sentences: number;
   };
+  comments: EditorialComment[];
+}
+
+export interface EditorialComment {
+  category: "Ausdruck" | "Stil" | "Lesbarkeit";
+  title: string;
+  comment: string;
+  original: string;
+  suggestion: string;
 }

@@ -1,17 +1,26 @@
-import type { CheckResponse, Locale, OpenCodeModel, WritingStyle } from "../types";
+import type { AnalysisMode, CheckResponse, Language, OpenCodeModel, WritingStyle } from "../types";
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? "";
 
 export async function checkText(
   text: string,
-  locale: Locale,
+  sourceLanguage: Language,
+  targetLanguage: Language,
   style: WritingStyle,
   model: OpenCodeModel,
+  mode: AnalysisMode,
 ): Promise<CheckResponse> {
   const response = await fetch(`${API_BASE}/api/check`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text, locale, style, model }),
+    body: JSON.stringify({
+      text,
+      source_language: sourceLanguage,
+      target_language: targetLanguage,
+      style,
+      model,
+      mode,
+    }),
   });
 
   if (!response.ok) {
@@ -21,11 +30,11 @@ export async function checkText(
   return response.json();
 }
 
-export async function correctText(text: string, locale: Locale, style: WritingStyle): Promise<string> {
+export async function correctText(text: string, language: Language, style: WritingStyle): Promise<string> {
   const response = await fetch(`${API_BASE}/api/correct`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ text, locale, style }),
+    body: JSON.stringify({ text, language, style }),
   });
 
   if (!response.ok) {
@@ -45,4 +54,64 @@ export async function getSynonyms(word: string): Promise<string[]> {
 
   const payload = await response.json();
   return payload.synonyms;
+}
+
+export async function transcribeAudio(file: Blob, filename = "recording.webm"): Promise<string> {
+  const form = new FormData();
+  form.append("file", file, filename);
+
+  const response = await fetch(`${API_BASE}/api/transcribe`, {
+    method: "POST",
+    body: form,
+  });
+
+  if (!response.ok) {
+    let message = "Transkription fehlgeschlagen";
+    try {
+      const payload = (await response.json()) as { detail?: unknown };
+      if (typeof payload.detail === "string" && payload.detail.trim()) {
+        message = payload.detail;
+      }
+    } catch {
+      // The fallback remains useful even if a proxy returns HTML or an empty body.
+    }
+    throw new Error(message);
+  }
+
+  const payload = await response.json();
+  return payload.text ?? "";
+}
+
+export async function synthesizeSpeech(text: string, language: Language, signal?: AbortSignal): Promise<Blob> {
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}/api/speech`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ text, language }),
+      signal,
+    });
+  } catch (caught) {
+    if (caught instanceof DOMException && caught.name === "AbortError") throw caught;
+    throw new Error("Der Sprachdienst ist derzeit nicht erreichbar.");
+  }
+
+  if (!response.ok) {
+    let message = "Spracherzeugung fehlgeschlagen";
+    try {
+      const payload = (await response.json()) as { detail?: unknown };
+      if (typeof payload.detail === "string" && payload.detail.trim()) {
+        message = payload.detail;
+      }
+    } catch {
+      // Keep the fallback when a proxy returns a non-JSON error page.
+    }
+    throw new Error(message);
+  }
+
+  const audio = await response.blob();
+  if (audio.size === 0) {
+    throw new Error("Der Sprachdienst hat keine Audiodaten geliefert.");
+  }
+  return audio;
 }

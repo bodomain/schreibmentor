@@ -1,6 +1,15 @@
 import { useRef, useState, useEffect } from "react";
-import type { CheckResponse, Locale, OpenCodeModel, TextRevision, WritingStyle } from "./types";
-import { checkText } from "./services/api";
+import { BookOpenText, CircleCheck, Loader2, SearchCheck } from "lucide-react";
+import type {
+  AnalysisMode,
+  CheckResponse,
+  Language,
+  LanguageDirection,
+  OpenCodeModel,
+  TextRevision,
+  WritingStyle,
+} from "./types";
+import { checkText, transcribeAudio } from "./services/api";
 import { TextEditor } from "./components/TextEditor";
 import { Toolbar } from "./components/Toolbar";
 import { SuggestionPanel } from "./components/SuggestionPanel";
@@ -9,9 +18,54 @@ import { DEFAULT_MODEL, modelOptions } from "./modelOptions";
 const starterText =
   "Das ist ein sehr sehr wichtiger Text, der eigentlich zeigen soll, wie gut dieser Schreibassistent funktioniert. Im Vorraus prüft er Standart-Fehler und macht Vorschläge.";
 
-const INITIAL_SPLIT = 0.62;
-const MIN_SPLIT = 0.25;
-const MAX_SPLIT = 0.85;
+const INITIAL_SPLIT = 0.58;
+const MIN_SPLIT = 0.48;
+const MAX_SPLIT = 0.7;
+const MIN_AUDIBLE_RMS = 0.008;
+
+const LANGUAGE_LABELS: Record<Language, string> = { DE: "Deutsch", EN: "Englisch" };
+
+function languagesFor(direction: LanguageDirection): { source: Language; target: Language } {
+  const [source, target] = direction.split("-") as [Language, Language];
+  return { source, target };
+}
+
+const AUDIO_FORMATS = [
+  { mimeType: "audio/webm;codecs=opus", extension: "webm" },
+  { mimeType: "audio/webm", extension: "webm" },
+  { mimeType: "audio/mp4", extension: "mp4" },
+  { mimeType: "audio/ogg;codecs=opus", extension: "ogg" },
+] as const;
+
+function getRecordingFormat(): { mimeType?: string; extension: string } {
+  if (typeof MediaRecorder.isTypeSupported !== "function") {
+    return { extension: "webm" };
+  }
+
+  return AUDIO_FORMATS.find(({ mimeType }) => MediaRecorder.isTypeSupported(mimeType)) ?? { extension: "webm" };
+}
+
+function getAudioExtension(mimeType: string, fallback: string): string {
+  const normalized = mimeType.split(";", 1)[0].toLowerCase();
+  const match = AUDIO_FORMATS.find(({ mimeType: candidate }) => candidate.split(";", 1)[0] === normalized);
+  return match?.extension ?? fallback;
+}
+
+function getMicrophoneErrorMessage(caught: unknown): string {
+  if (caught instanceof DOMException) {
+    if (caught.name === "NotAllowedError" || caught.name === "SecurityError") {
+      return "Mikrofonzugriff blockiert. Erlaube den Zugriff in den Browser-Einstellungen und versuche es erneut.";
+    }
+    if (caught.name === "NotFoundError") {
+      return "Kein Mikrofon gefunden. Prüfe, ob ein Aufnahmegerät angeschlossen und aktiviert ist.";
+    }
+    if (caught.name === "NotReadableError") {
+      return "Das Mikrofon wird bereits verwendet oder ist für den Browser nicht verfügbar.";
+    }
+  }
+
+  return caught instanceof Error ? caught.message : "Mikrofon nicht verfügbar";
+}
 
 function getStoredSplit(): number {
   if (typeof window === "undefined") return INITIAL_SPLIT;
@@ -27,6 +81,23 @@ function getStoredSplit(): number {
     // ignore
   }
   return INITIAL_SPLIT;
+}
+
+function getStoredAudioDeviceId(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    return localStorage.getItem("audioInputDeviceId") ?? "";
+  } catch {
+    return "";
+  }
+}
+
+async function listAudioInputDevices(): Promise<Array<{ deviceId: string; label: string }>> {
+  if (!navigator.mediaDevices?.enumerateDevices) return [];
+  const devices = await navigator.mediaDevices.enumerateDevices();
+  return devices
+    .filter((device) => device.kind === "audioinput")
+    .map(({ deviceId, label }) => ({ deviceId, label }));
 }
 
 function storeSplit(ratio: number) {
@@ -45,13 +116,15 @@ function computeStats(value: string) {
 
 export function App() {
   const [text, setText] = useState(starterText);
-  const [locale, setLocale] = useState<Locale>("DE");
+  const [languageDirection, setLanguageDirection] = useState<LanguageDirection>("DE-DE");
   const [style, setStyle] = useState<WritingStyle>("Neutral");
+  const [mode, setMode] = useState<AnalysisMode>("Prüfen");
   const [model, setModel] = useState<OpenCodeModel>(DEFAULT_MODEL);
   const [analysis, setAnalysis] = useState<CheckResponse>({
     corrected_text: "",
     explanation: "Noch keine Prüfung gestartet. Schreibe oder füge einen Text ein und klicke auf „Prüfen“.",
     stats: computeStats(starterText),
+    comments: [],
   });
   const [undoStack, setUndoStack] = useState<string[]>([]);
   const [redoStack, setRedoStack] = useState<string[]>([]);
@@ -61,11 +134,78 @@ export function App() {
   const [statusMessage, setStatusMessage] = useState<string | undefined>();
   const [splitRatio, setSplitRatio] = useState<number>(getStoredSplit);
   const [isResizing, setIsResizing] = useState(false);
+  const [isRecording, setIsRecording] = useState(false);
+  const [isTranscribing, setIsTranscribing] = useState(false);
+  const [audioDevices, setAudioDevices] = useState<Array<{ deviceId: string; label: string }>>([]);
+  const [selectedAudioDeviceId, setSelectedAudioDeviceId] = useState(getStoredAudioDeviceId);
+  const [audioLevel, setAudioLevel] = useState(0);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const audioChunksRef = useRef<BlobPart[]>([]);
+  const audioContextRef = useRef<AudioContext | null>(null);
+  const audioMeterFrameRef = useRef<number | null>(null);
+  const audioPeakRef = useRef(0);
+  const audioMeterAvailableRef = useRef(false);
+  const isPreparingAudioDevicesRef = useRef(false);
+  const textRef = useRef(text);
   const lastCheckTriggerAt = useRef(0);
+  const { source: sourceLanguage, target: targetLanguage } = languagesFor(languageDirection);
+
+  useEffect(() => {
+    textRef.current = text;
+  }, [text]);
+
+  useEffect(() => {
+    return () => {
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== "inactive") {
+        mediaRecorderRef.current.stop();
+      }
+      stopAudioMeter();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!navigator.mediaDevices?.enumerateDevices) return;
+    let active = true;
+
+    async function refreshDevices() {
+      try {
+        const devices = await listAudioInputDevices();
+        if (!active) return;
+        setAudioDevices(devices);
+        setSelectedAudioDeviceId((current) =>
+          current && devices.some((device) => device.deviceId === current) ? current : "",
+        );
+      } catch {
+        // Device labels can remain unavailable until microphone permission is granted.
+      }
+    }
+
+    void refreshDevices();
+    navigator.mediaDevices.addEventListener?.("devicechange", refreshDevices);
+    return () => {
+      active = false;
+      navigator.mediaDevices.removeEventListener?.("devicechange", refreshDevices);
+    };
+  }, []);
+
+  useEffect(() => {
+    try {
+      if (selectedAudioDeviceId) localStorage.setItem("audioInputDeviceId", selectedAudioDeviceId);
+      else localStorage.removeItem("audioInputDeviceId");
+    } catch {
+      // The selection still works for the current session when storage is unavailable.
+    }
+  }, [selectedAudioDeviceId]);
 
   useEffect(() => {
     storeSplit(splitRatio);
   }, [splitRatio]);
+
+  useEffect(() => {
+    if (!statusMessage) return;
+    const timer = window.setTimeout(() => setStatusMessage(undefined), 3200);
+    return () => window.clearTimeout(timer);
+  }, [statusMessage]);
 
   function handleResizeStart(event: React.PointerEvent) {
     event.preventDefault();
@@ -108,16 +248,16 @@ export function App() {
     if (isChecking) return;
     setIsChecking(true);
     setError(undefined);
-    setStatusMessage("Prüfung gestartet …");
+    setStatusMessage(mode === "Lektorieren" ? "Lektorat gestartet …" : "Prüfung gestartet …");
     try {
-      const payload = await checkText(nextText, locale, style, model);
-      setAnalysis(payload);
+      const payload = await checkText(nextText, sourceLanguage, targetLanguage, style, model, mode);
+      setAnalysis({ ...payload, comments: payload.comments ?? [] });
       setRevision(
         payload.corrected_text && payload.corrected_text !== nextText
           ? { original: nextText, corrected: payload.corrected_text }
           : null,
       );
-      setStatusMessage("Prüfung abgeschlossen.");
+      setStatusMessage(mode === "Lektorieren" ? "Lektorat abgeschlossen." : "Prüfung abgeschlossen.");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : "Unbekannter Fehler");
     } finally {
@@ -130,6 +270,200 @@ export function App() {
     if (now - lastCheckTriggerAt.current < 500) return;
     lastCheckTriggerAt.current = now;
     runCheck();
+  }
+
+  function appendTranscript(current: string, added: string): string {
+    const trimmed = added.trim();
+    if (!trimmed) return current;
+    const separator = current.length > 0 && !/\s$/.test(current) ? " " : "";
+    return current + separator + trimmed;
+  }
+
+  function stopAudioMeter() {
+    if (audioMeterFrameRef.current !== null) {
+      window.cancelAnimationFrame(audioMeterFrameRef.current);
+      audioMeterFrameRef.current = null;
+    }
+    if (audioContextRef.current) {
+      void audioContextRef.current.close();
+      audioContextRef.current = null;
+    }
+    setAudioLevel(0);
+  }
+
+  function startAudioMeter(stream: MediaStream) {
+    stopAudioMeter();
+    audioPeakRef.current = 0;
+    audioMeterAvailableRef.current = false;
+
+    try {
+      const context = new AudioContext();
+      const source = context.createMediaStreamSource(stream);
+      const analyser = context.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.72;
+      source.connect(analyser);
+      audioContextRef.current = context;
+      audioMeterAvailableRef.current = true;
+      const samples = new Uint8Array(analyser.fftSize);
+      let lastUpdate = 0;
+
+      const measure = (time: number) => {
+        analyser.getByteTimeDomainData(samples);
+        let sumSquares = 0;
+        for (const sample of samples) {
+          const normalized = (sample - 128) / 128;
+          sumSquares += normalized * normalized;
+        }
+        const rms = Math.sqrt(sumSquares / samples.length);
+        audioPeakRef.current = Math.max(audioPeakRef.current, rms);
+        if (time - lastUpdate >= 80) {
+          setAudioLevel(Math.min(1, rms * 12));
+          lastUpdate = time;
+        }
+        audioMeterFrameRef.current = window.requestAnimationFrame(measure);
+      };
+
+      audioMeterFrameRef.current = window.requestAnimationFrame(measure);
+    } catch {
+      audioMeterAvailableRef.current = false;
+    }
+  }
+
+  async function prepareAudioDevices() {
+    if (audioDevices.some((device) => device.label) || isPreparingAudioDevicesRef.current) return;
+    if (!navigator.mediaDevices?.getUserMedia) return;
+
+    isPreparingAudioDevicesRef.current = true;
+    let permissionStream: MediaStream | undefined;
+    try {
+      permissionStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const devices = await listAudioInputDevices();
+      setAudioDevices(devices);
+      const activeDeviceId = permissionStream.getAudioTracks()[0]?.getSettings().deviceId;
+      setSelectedAudioDeviceId((current) => current || activeDeviceId || "");
+    } catch (caught) {
+      setError(getMicrophoneErrorMessage(caught));
+    } finally {
+      permissionStream?.getTracks().forEach((track) => track.stop());
+      isPreparingAudioDevicesRef.current = false;
+    }
+  }
+
+  async function handleDictate() {
+    if (isRecording) {
+      mediaRecorderRef.current?.stop();
+      setIsRecording(false);
+      return;
+    }
+    if (isTranscribing) return;
+
+    setError(undefined);
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) {
+        throw new Error("Audioaufnahme wird von diesem Browser oder in dieser Verbindung nicht unterstützt.");
+      }
+
+      const audioConstraints: MediaTrackConstraints = {
+        echoCancellation: true,
+        noiseSuppression: true,
+        autoGainControl: true,
+        ...(selectedAudioDeviceId ? { deviceId: { exact: selectedAudioDeviceId } } : {}),
+      };
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: audioConstraints });
+      void listAudioInputDevices().then(setAudioDevices).catch(() => undefined);
+      const format = getRecordingFormat();
+      const recorder = new MediaRecorder(stream, format.mimeType ? { mimeType: format.mimeType } : undefined);
+      audioChunksRef.current = [];
+      startAudioMeter(stream);
+
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) audioChunksRef.current.push(event.data);
+      };
+
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((track) => track.stop());
+        mediaRecorderRef.current = null;
+        setIsRecording(false);
+        const hasAudibleSignal = !audioMeterAvailableRef.current || audioPeakRef.current >= MIN_AUDIBLE_RMS;
+        stopAudioMeter();
+        const blob = new Blob(audioChunksRef.current, {
+          type: recorder.mimeType || "audio/webm",
+        });
+        if (blob.size === 0) {
+          setError("Es wurden keine Audiodaten aufgenommen. Prüfe das Mikrofon und versuche es erneut.");
+          return;
+        }
+        if (!hasAudibleSignal) {
+          setError("Kein Mikrofonsignal erkannt. Wähle das Webcam-Mikrofon aus und prüfe den Pegel während der Aufnahme.");
+          return;
+        }
+
+        setIsTranscribing(true);
+        try {
+          const extension = getAudioExtension(blob.type, format.extension);
+          const transcript = await transcribeAudio(blob, `recording.${extension}`);
+          if (transcript) {
+            const base = textRef.current;
+            const next = appendTranscript(base, transcript);
+            setUndoStack((stack) => [...stack.slice(-24), base]);
+            setRedoStack([]);
+            setRevision(null);
+            setText(next);
+            setStatusMessage("Diktat eingefügt.");
+          } else {
+            setError("Es wurde keine Sprache erkannt. Sprich deutlicher oder nimm etwas länger auf.");
+          }
+        } catch (caught) {
+          setError(caught instanceof Error ? caught.message : "Transkription fehlgeschlagen");
+        } finally {
+          setIsTranscribing(false);
+        }
+      };
+
+      mediaRecorderRef.current = recorder;
+      recorder.start();
+      setIsRecording(true);
+      const activeMicrophone = stream.getAudioTracks()[0]?.label;
+      setStatusMessage(activeMicrophone ? `Aufnahme läuft – ${activeMicrophone}` : "Aufnahme läuft …");
+    } catch (caught) {
+      setError(getMicrophoneErrorMessage(caught));
+    }
+  }
+
+  function changeMode(nextMode: AnalysisMode) {
+    if (nextMode === mode) return;
+    setMode(nextMode);
+    setRevision(null);
+    setStatusMessage(undefined);
+    setError(undefined);
+    setAnalysis({
+      corrected_text: "",
+      explanation:
+        nextMode === "Lektorieren"
+          ? "Noch kein Lektorat gestartet. Wir prüfen Ausdruck, Stil und Lesbarkeit deines Textes."
+          : "Noch keine Prüfung gestartet. Schreibe oder füge einen Text ein und klicke auf „Prüfen“.",
+      stats: computeStats(text),
+      comments: [],
+    });
+  }
+
+  function changeLanguageDirection(nextDirection: LanguageDirection) {
+    if (nextDirection === languageDirection) return;
+    const { source, target } = languagesFor(nextDirection);
+    setLanguageDirection(nextDirection);
+    setRevision(null);
+    setStatusMessage(undefined);
+    setError(undefined);
+    setAnalysis({
+      corrected_text: "",
+      explanation:
+        source === target
+          ? `${LANGUAGE_LABELS[source]} ist für Ausgangstext und korrigierte Fassung ausgewählt.`
+          : `Der ${LANGUAGE_LABELS[source].toLowerCase()}e Ausgangstext wird korrigiert und ins ${LANGUAGE_LABELS[target]}e übertragen.`,
+      stats: computeStats(text),
+      comments: [],
+    });
   }
 
   function undo() {
@@ -169,15 +503,13 @@ export function App() {
   return (
     <main className="appShell">
       <Toolbar
-        locale={locale}
         style={style}
         model={model}
+        mode={mode}
         models={modelOptions}
-        characters={text.length}
         canUndo={undoStack.length > 0}
         canRedo={redoStack.length > 0}
         isChecking={isChecking}
-        onLocaleChange={setLocale}
         onStyleChange={setStyle}
         onModelChange={setModel}
         onCheck={triggerCheckFromButton}
@@ -185,14 +517,70 @@ export function App() {
         onUndo={undo}
         onRedo={redo}
         onExport={exportFile}
+        onDictate={handleDictate}
+        audioDevices={audioDevices}
+        selectedAudioDeviceId={selectedAudioDeviceId}
+        onAudioDeviceChange={setSelectedAudioDeviceId}
+        onAudioDevicesRequest={() => void prepareAudioDevices()}
+        audioLevel={audioLevel}
+        isRecording={isRecording}
+        isTranscribing={isTranscribing}
       />
 
-      {error && <div className="errorBanner">{error}</div>}
-      {statusMessage && !error && <div className="statusBanner">{statusMessage}</div>}
+      {error && <div className="errorBanner" role="alert">{error}</div>}
+      {statusMessage && !error && <div className="statusBanner" role="status">{statusMessage}</div>}
 
-      <section className="workspace">
+      <header className="deskHeader">
+        <div className="deskTitle">
+          <h1>Dokumentprüfung</h1>
+        </div>
+        <div className="deskActions">
+          <div className="modeSwitcher" role="group" aria-label="Analysemodus">
+            <button
+              type="button"
+              className={mode === "Prüfen" ? "modeActive" : undefined}
+              aria-pressed={mode === "Prüfen"}
+              onClick={() => changeMode("Prüfen")}
+            >
+              <SearchCheck size={15} aria-hidden="true" />
+              Prüfen
+            </button>
+            <button
+              type="button"
+              className={mode === "Lektorieren" ? "modeActive modeEditorial" : undefined}
+              aria-pressed={mode === "Lektorieren"}
+              onClick={() => changeMode("Lektorieren")}
+            >
+              <BookOpenText size={15} aria-hidden="true" />
+              Lektorieren
+            </button>
+          </div>
+          <div className={`readinessBadge${isChecking ? " readinessChecking" : ""}`} aria-live="polite">
+            {isChecking ? <Loader2 size={16} className="spin" aria-hidden="true" /> : <CircleCheck size={16} aria-hidden="true" />}
+            <span>
+              <small>Dokumentstatus</small>
+              {isChecking
+                ? mode === "Lektorieren" ? "Lektorat läuft" : "Prüfung läuft"
+                : revision
+                  ? mode === "Lektorieren" ? "Text wurde lektoriert" : "Text wurde geprüft"
+                  : mode === "Lektorieren" ? "Bereit zum Lektorieren" : "Bereit zur Prüfung"}
+            </span>
+          </div>
+        </div>
+      </header>
+
+      <section className="workspace" aria-label="Schreibarbeitsfläche">
         <div className="editorPane" style={{ flex: `${splitRatio} 1 0%` }}>
-          <TextEditor text={text} onTextChange={commitText} onCheck={triggerCheckFromButton} />
+          <TextEditor
+            text={text}
+            mode={mode}
+            language={sourceLanguage}
+            onLanguageChange={(nextLanguage) =>
+              changeLanguageDirection(`${nextLanguage}-${targetLanguage}` as LanguageDirection)
+            }
+            onTextChange={commitText}
+            onCheck={triggerCheckFromButton}
+          />
         </div>
         <div
           className="resizeHandle"
@@ -207,16 +595,23 @@ export function App() {
             <line x1="8" y1="12" x2="16" y2="12" />
           </svg>
         </div>
-        <aside className="sidePanel" style={{ flex: `${1 - splitRatio} 1 0%` }}>
+        <div className="suggestionPane" style={{ flex: `${1 - splitRatio} 1 0%` }}>
           <SuggestionPanel
             explanation={analysis.explanation}
             correctedText={analysis.corrected_text}
+            comments={analysis.comments}
+            mode={mode}
+            targetLanguage={targetLanguage}
+            isTranslation={sourceLanguage !== targetLanguage}
             isChecking={isChecking}
             revision={revision}
             stats={computeStats(text)}
             onUseCorrection={() => commitText(analysis.corrected_text)}
+            onTargetLanguageChange={(nextLanguage) =>
+              changeLanguageDirection(`${sourceLanguage}-${nextLanguage}` as LanguageDirection)
+            }
           />
-        </aside>
+        </div>
       </section>
     </main>
   );
