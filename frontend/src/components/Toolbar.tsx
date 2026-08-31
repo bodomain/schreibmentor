@@ -113,13 +113,104 @@ export function Toolbar({
           </span>
           <div>
             <strong>Schreibmentor</strong>
-            <p>Textprüfung</p>
+            <p>{"Prüfen & Lektorieren"}</p>
           </div>
         </div>
 
         <div className="toolbarControls">
-          <div className="toolbarUtilities">
-            <div className="settingsGroup" ref={settingsRef}>
+          <label className="styleControl">
+            <span>Tonalität</span>
+            <select value={style} onChange={(event) => onStyleChange(event.target.value as WritingStyle)}>
+              <option>Neutral</option>
+              <option>Formell</option>
+              <option>Locker</option>
+              <option>Akademisch</option>
+            </select>
+          </label>
+
+          <span className="toolbarDivider" aria-hidden="true" />
+
+          <div className="historyGroup" aria-label="Bearbeitungsverlauf">
+            <button type="button" className="iconButton" onClick={onUndo} disabled={!canUndo} title="Rückgängig" aria-label="Rückgängig">
+              <Undo2 size={16} />
+            </button>
+            <button type="button" className="iconButton" onClick={onRedo} disabled={!canRedo} title="Wiederholen" aria-label="Wiederholen">
+              <Redo2 size={16} />
+            </button>
+          </div>
+
+          <div className="audioCaptureGroup">
+            <div
+              className={`audioMeter${isRecording ? " audioMeterActive" : ""}`}
+              role="meter"
+              aria-label="Mikrofonpegel"
+              aria-valuemin={0}
+              aria-valuemax={100}
+              aria-valuenow={Math.round(audioLevel * 100)}
+              title={isRecording ? "Aktueller Mikrofonpegel" : "Mikrofonpegel während der Aufnahme"}
+            >
+              {[0.12, 0.3, 0.5, 0.72].map((threshold) => (
+                <i key={threshold} className={audioLevel >= threshold ? "audioMeterBarOn" : undefined} />
+              ))}
+            </div>
+
+            <button
+              type="button"
+              className={`iconButton${isRecording ? " recordingActive" : ""}`}
+              onClick={onDictate}
+              disabled={isTranscribing}
+              title={isRecording ? "Aufnahme stoppen" : "Text diktieren"}
+              aria-label={isRecording ? "Aufnahme stoppen" : "Text diktieren"}
+            >
+              {isTranscribing ? (
+                <Loader2 size={16} className="spin" />
+              ) : isRecording ? (
+                <Square size={16} />
+              ) : (
+                <Mic size={16} />
+              )}
+            </button>
+          </div>
+
+          <div className="exportGroup">
+            <button type="button" className="iconButton" onClick={() => onExport("txt")} title="Als TXT exportieren" aria-label="Als TXT exportieren">
+              <Download size={16} />
+            </button>
+            <button
+              type="button"
+              className="docButton"
+              onClick={() => onExport("doc")}
+              title="Als Word-kompatibles DOC exportieren"
+            >
+              DOC
+            </button>
+          </div>
+
+          <span className="toolbarDivider" aria-hidden="true" />
+
+          <button
+            id="check-button"
+            type="button"
+            className={`primaryButton${mode === "Lektorieren" ? " editorialButton" : ""}`}
+            onClick={onCheck}
+            onPointerDown={onCheckPointer}
+            disabled={isChecking}
+          >
+            {isChecking ? (
+              <Loader2 size={16} className="spin" />
+            ) : mode === "Lektorieren" ? (
+              <BookOpenText size={16} />
+            ) : (
+              <SearchCheck size={16} />
+            )}
+            {isChecking
+              ? mode === "Lektorieren" ? "Text wird lektoriert …" : "Text wird geprüft …"
+              : mode === "Lektorieren" ? "Text lektorieren" : "Text prüfen"}
+          </button>
+        </div>
+
+        <div className="toolbarUtilities">
+          <div className="settingsGroup" ref={settingsRef}>
               <button
                 type="button"
                 className={`iconButton settingsToggle${settingsOpen ? " settingsToggleActive" : ""}`}
@@ -182,6 +273,7 @@ export function Toolbar({
               {theme === "light" ? <Moon size={16} /> : <Sun size={16} />}
             </button>
 
+          <div className="shortcutsGroup" ref={shortcutsRef}>
             <button
               type="button"
               className="iconButton"
@@ -193,7 +285,7 @@ export function Toolbar({
               <CircleHelp size={16} />
             </button>
             {shortcutsOpen && (
-              <div className="shortcutsMenu" ref={shortcutsRef}>
+              <div className="shortcutsMenu">
                 <div className="shortcutsMenuHeader">
                   <strong>Tastenkürzel</strong>
                   <span>Die wichtigsten Shortcuts auf einen Blick.</span>
@@ -222,92 +314,6 @@ export function Toolbar({
                 </div>
               </div>
             )}
-          </div>
-
-          <label className="styleControl">
-            <span>Tonalität</span>
-            <select value={style} onChange={(event) => onStyleChange(event.target.value as WritingStyle)}>
-              <option>Neutral</option>
-              <option>Formell</option>
-              <option>Locker</option>
-              <option>Akademisch</option>
-            </select>
-          </label>
-
-          <div className="historyGroup" aria-label="Bearbeitungsverlauf">
-            <button type="button" className="iconButton" onClick={onUndo} disabled={!canUndo} title="Rückgängig">
-              <Undo2 size={16} />
-            </button>
-            <button type="button" className="iconButton" onClick={onRedo} disabled={!canRedo} title="Wiederholen">
-              <Redo2 size={16} />
-            </button>
-          </div>
-
-          <button
-            id="check-button"
-            type="button"
-            className={`primaryButton${mode === "Lektorieren" ? " editorialButton" : ""}`}
-            onClick={onCheck}
-            onPointerDown={onCheckPointer}
-            disabled={isChecking}
-          >
-            {isChecking ? (
-              <Loader2 size={16} className="spin" />
-            ) : mode === "Lektorieren" ? (
-              <BookOpenText size={16} />
-            ) : (
-              <SearchCheck size={16} />
-            )}
-            {isChecking
-              ? mode === "Lektorieren" ? "Text wird lektoriert …" : "Text wird geprüft …"
-              : mode === "Lektorieren" ? "Text lektorieren" : "Text prüfen"}
-          </button>
-
-          <div className="audioCaptureGroup">
-            <div
-              className={`audioMeter${isRecording ? " audioMeterActive" : ""}`}
-              role="meter"
-              aria-label="Mikrofonpegel"
-              aria-valuemin={0}
-              aria-valuemax={100}
-              aria-valuenow={Math.round(audioLevel * 100)}
-              title={isRecording ? "Aktueller Mikrofonpegel" : "Mikrofonpegel während der Aufnahme"}
-            >
-              {[0.12, 0.3, 0.5, 0.72].map((threshold) => (
-                <i key={threshold} className={audioLevel >= threshold ? "audioMeterBarOn" : undefined} />
-              ))}
-            </div>
-
-            <button
-              type="button"
-              className={`iconButton${isRecording ? " recordingActive" : ""}`}
-              onClick={onDictate}
-              disabled={isTranscribing}
-              title={isRecording ? "Aufnahme stoppen" : "Text diktieren"}
-              aria-label={isRecording ? "Aufnahme stoppen" : "Text diktieren"}
-            >
-              {isTranscribing ? (
-                <Loader2 size={16} className="spin" />
-              ) : isRecording ? (
-                <Square size={16} />
-              ) : (
-                <Mic size={16} />
-              )}
-            </button>
-          </div>
-
-          <div className="exportGroup">
-            <button type="button" className="iconButton" onClick={() => onExport("txt")} title="Als TXT exportieren">
-              <Download size={16} />
-            </button>
-            <button
-              type="button"
-              className="docButton"
-              onClick={() => onExport("doc")}
-              title="Als Word-kompatibles DOC exportieren"
-            >
-              DOC
-            </button>
           </div>
         </div>
       </div>

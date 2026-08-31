@@ -532,7 +532,7 @@ export function App() {
 
       <header className="deskHeader">
         <div className="deskTitle">
-          <h1>Dokumentprüfung</h1>
+          <h1>Textprüfung</h1>
         </div>
         <div className="deskActions">
           <div className="modeSwitcher" role="group" aria-label="Analysemodus">
@@ -558,7 +558,7 @@ export function App() {
           <div className={`readinessBadge${isChecking ? " readinessChecking" : ""}`} aria-live="polite">
             {isChecking ? <Loader2 size={16} className="spin" aria-hidden="true" /> : <CircleCheck size={16} aria-hidden="true" />}
             <span>
-              <small>Dokumentstatus</small>
+              <small>Prüfstatus</small>
               {isChecking
                 ? mode === "Lektorieren" ? "Lektorat läuft" : "Prüfung läuft"
                 : revision
