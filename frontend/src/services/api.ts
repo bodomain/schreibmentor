@@ -1,4 +1,12 @@
-import type { AnalysisMode, CheckResponse, Language, OpenCodeModel, WritingStyle } from "../types";
+import type {
+  AnalysisMode,
+  CheckResponse,
+  EditorialComment,
+  FollowUpTurn,
+  Language,
+  OpenCodeModel,
+  WritingStyle,
+} from "../types";
 
 const API_BASE = import.meta.env.VITE_API_BASE ?? "";
 
@@ -28,6 +36,54 @@ export async function checkText(
   }
 
   return response.json();
+}
+
+export async function askFollowUp(input: {
+  question: string;
+  originalText: string;
+  correctedText: string;
+  explanation: string;
+  comments: EditorialComment[];
+  sourceLanguage: Language;
+  targetLanguage: Language;
+  style: WritingStyle;
+  model: OpenCodeModel;
+  mode: AnalysisMode;
+  history: FollowUpTurn[];
+}): Promise<string> {
+  const response = await fetch(`${API_BASE}/api/followup`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      question: input.question,
+      original_text: input.originalText,
+      corrected_text: input.correctedText,
+      explanation: input.explanation,
+      comments: input.comments,
+      source_language: input.sourceLanguage,
+      target_language: input.targetLanguage,
+      style: input.style,
+      model: input.model,
+      mode: input.mode,
+      history: input.history,
+    }),
+  });
+
+  if (!response.ok) {
+    let message = "Rückfrage fehlgeschlagen";
+    try {
+      const payload = (await response.json()) as { detail?: unknown };
+      if (typeof payload.detail === "string" && payload.detail.trim()) {
+        message = payload.detail;
+      }
+    } catch {
+      // Keep the fallback when a proxy returns a non-JSON error page.
+    }
+    throw new Error(message);
+  }
+
+  const payload = (await response.json()) as { answer?: string };
+  return payload.answer ?? "";
 }
 
 export async function correctText(text: string, language: Language, style: WritingStyle): Promise<string> {

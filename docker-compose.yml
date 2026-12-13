@@ -12,12 +12,22 @@ services:
       OPENAI_TTS_MODEL: ${OPENAI_TTS_MODEL:-gpt-4o-mini-tts}
       OPENAI_TTS_VOICE: ${OPENAI_TTS_VOICE:-marin}
       OPENAI_TTS_TIMEOUT_SECONDS: ${OPENAI_TTS_TIMEOUT_SECONDS:-90}
-      OPENCODE_API_URL: ${OPENCODE_API_URL:-https://opencode.ai/zen/go/v1/chat/completions}
+      OPENCODE_API_URL: ${OPENCODE_API_URL:-https://opencode.ai/inference/go/openai/v1/chat/completions}
+      OPENCODE_ZEN_API_URL: ${OPENCODE_ZEN_API_URL:-https://opencode.ai/inference/openai/v1/chat/completions}
+      OPENCODE_SESSION_ID: ${OPENCODE_SESSION_ID:-}
+      OPENCODE_USER_AGENT: ${OPENCODE_USER_AGENT:-schreibmentor/0.1}
       OPENCODE_MODEL: ${OPENCODE_MODEL:-qwen3.7-plus}
       OPENCODE_TIMEOUT_SECONDS: ${OPENCODE_TIMEOUT_SECONDS:-90}
       OPENCODE_CHECK_TIMEOUT_SECONDS: ${OPENCODE_CHECK_TIMEOUT_SECONDS:-60}
       OPENCODE_ENABLE_CHECK_LLM: ${OPENCODE_ENABLE_CHECK_LLM:-true}
     network_mode: host
+    # Keep DNS independent of the Wi-Fi/router active when the container starts.
+    dns:
+      - ${BACKEND_DNS_PRIMARY:-1.1.1.1}
+      - ${BACKEND_DNS_SECONDARY:-1.0.0.1}
+    dns_opt:
+      - timeout:1
+      - attempts:2
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8618/health', timeout=3)"]
       interval: 20s

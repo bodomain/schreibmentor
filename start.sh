@@ -10,7 +10,16 @@ fi
 
 if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
   echo "[start] Starting via Docker Compose..."
-  exec docker compose up --build
+  # Image builds use host networking because bridge DNS does not resolve here.
+  # Buildx refuses that unless --allow=network.host is passed, and
+  # `docker compose up --build` cannot pass it.
+  bake_file="$(mktemp /tmp/schreibmentor-bake.XXXXXX)"
+  trap 'rm -f "$bake_file"' EXIT
+  docker compose build --print > "$bake_file"
+  docker buildx bake --allow=network.host -f "$bake_file"
+  rm -f "$bake_file"
+  trap - EXIT
+  exec docker compose up --no-build
 fi
 
 echo "[start] Docker not available, starting manually..."

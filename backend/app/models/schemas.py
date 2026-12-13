@@ -1,7 +1,7 @@
 from enum import Enum
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, StringConstraints
 
 
 class Language(str, Enum):
@@ -21,21 +21,11 @@ class AnalysisMode(str, Enum):
     edit = "Lektorieren"
 
 
-class OpenCodeModel(str, Enum):
-    glm_52 = "opencode-go/glm-5.2"
-    glm_51 = "opencode-go/glm-5.1"
-    kimi_k27_code = "opencode-go/kimi-k2.7-code"
-    kimi_k26 = "opencode-go/kimi-k2.6"
-    mimo_v25 = "opencode-go/mimo-v2.5"
-    mimo_v25_pro = "opencode-go/mimo-v2.5-pro"
-    minimax_m3 = "opencode-go/minimax-m3"
-    minimax_m27 = "opencode-go/minimax-m2.7"
-    qwen37_max = "opencode-go/qwen3.7-max"
-    qwen37_plus = "opencode-go/qwen3.7-plus"
-    qwen36_plus = "opencode-go/qwen3.6-plus"
-    deepseek_v4_pro = "opencode-go/deepseek-v4-pro"
-    deepseek_v4_flash = "opencode-go/deepseek-v4-flash"
-    gpt41_nano = "openai/gpt-4.1-nano"
+OpenCodeModel = Annotated[str, StringConstraints(
+    strip_whitespace=True,
+    max_length=200,
+    pattern=r"^(openai|opencode-go|opencode)/[A-Za-z0-9][A-Za-z0-9._:/-]*$",
+)]
 
 
 Category = Literal["Rechtschreibung", "Grammatik", "Zeichensetzung", "Stil"]
@@ -47,7 +37,7 @@ class CheckRequest(BaseModel):
     source_language: Language = Language.de
     target_language: Language = Language.de
     style: WritingStyle = WritingStyle.neutral
-    model: OpenCodeModel = OpenCodeModel.qwen37_plus
+    model: OpenCodeModel = "openai/gpt-6-luna"
     mode: AnalysisMode = AnalysisMode.check
 
 
@@ -111,3 +101,26 @@ class TranscribeResponse(BaseModel):
 class SpeechRequest(BaseModel):
     text: str = Field(..., min_length=1, max_length=4_096)
     language: Language = Language.de
+
+
+class FollowUpMessage(BaseModel):
+    role: Literal["user", "assistant"]
+    content: str = Field(..., min_length=1, max_length=4_000)
+
+
+class FollowUpRequest(BaseModel):
+    question: str = Field(..., min_length=1, max_length=2_000)
+    original_text: str = Field(default="", max_length=50_000)
+    corrected_text: str = Field(default="", max_length=50_000)
+    explanation: str = Field(default="", max_length=8_000)
+    comments: list[EditorialComment] = Field(default_factory=list, max_length=8)
+    source_language: Language = Language.de
+    target_language: Language = Language.de
+    style: WritingStyle = WritingStyle.neutral
+    model: OpenCodeModel = "openai/gpt-6-luna"
+    mode: AnalysisMode = AnalysisMode.check
+    history: list[FollowUpMessage] = Field(default_factory=list, max_length=12)
+
+
+class FollowUpResponse(BaseModel):
+    answer: str

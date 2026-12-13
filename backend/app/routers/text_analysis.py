@@ -1,10 +1,19 @@
 import logging
 import os
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, HTTPException, Query
 
-from app.models.schemas import AnalysisMode, CheckRequest, CheckResponse, RephraseRequest, RephraseResponse, SynonymResponse
-from app.services.opencode_client import OpenCodeClient
+from app.models.schemas import (
+    AnalysisMode,
+    CheckRequest,
+    CheckResponse,
+    FollowUpRequest,
+    FollowUpResponse,
+    RephraseRequest,
+    RephraseResponse,
+    SynonymResponse,
+)
+from app.services.opencode_client import LLMProviderError, OpenCodeClient
 from app.services.text_processor import (
     analyze_text,
     corrected_text,
@@ -26,7 +35,7 @@ async def check_text(payload: CheckRequest) -> CheckResponse:
         logger.warning(
             "OpenCode text request start mode=%s model=%s text_length=%s",
             payload.mode.value,
-            payload.model.value,
+            payload.model,
             len(payload.text),
         )
         timeout = float(os.getenv("OPENCODE_CHECK_TIMEOUT_SECONDS", "60"))
@@ -36,7 +45,7 @@ async def check_text(payload: CheckRequest) -> CheckResponse:
                 language=payload.source_language.value,
                 target_language=payload.target_language.value,
                 style=payload.style.value,
-                model=payload.model.value,
+                model=payload.model,
                 timeout_seconds=timeout,
             )
         else:
@@ -45,12 +54,12 @@ async def check_text(payload: CheckRequest) -> CheckResponse:
                 language=payload.source_language.value,
                 target_language=payload.target_language.value,
                 style=payload.style.value,
-                model=payload.model.value,
+                model=payload.model,
                 timeout_seconds=timeout,
             )
         logger.warning("OpenCode text request done mode=%s corrected_length=%s", payload.mode.value, len(fixed))
 
-    except Exception:
+    except Exception as caught:
         logger.exception("OpenCode text request failed; returning local result mode=%s", payload.mode.value)
         if payload.mode == AnalysisMode.edit:
             fixed, explanation, comments = editorial_review(payload.text, payload.source_language, payload.style)
@@ -64,6 +73,8 @@ async def check_text(payload: CheckRequest) -> CheckResponse:
             )
         if payload.source_language != payload.target_language:
             explanation += " Die Übersetzung war ohne verfügbares Sprachmodell nicht möglich."
+        if isinstance(caught, LLMProviderError):
+            explanation = f"{caught} {explanation}"
 
     return CheckResponse(
         corrected_text=fixed,
@@ -71,6 +82,46 @@ async def check_text(payload: CheckRequest) -> CheckResponse:
         stats=text_stats(payload.text),
         comments=comments,
     )
+
+
+@router.post("/followup", response_model=FollowUpResponse)
+async def follow_up(payload: FollowUpRequest) -> FollowUpResponse:
+    question = payload.question.strip()
+    if not question:
+        raise HTTPException(status_code=400, detail="Die Rückfrage ist leer.")
+
+    try:
+        logger.warning(
+            "OpenCode follow-up start model=%s mode=%s history=%s",
+            payload.model,
+            payload.mode.value,
+            len(payload.history),
+        )
+        answer = await client.answer_followup(
+            question=question,
+            original_text=payload.original_text,
+            corrected_text=payload.corrected_text,
+            explanation=payload.explanation,
+            comments=[comment.model_dump() for comment in payload.comments],
+            source_language=payload.source_language.value,
+            target_language=payload.target_language.value,
+            style=payload.style.value,
+            mode=payload.mode.value,
+            history=[message.model_dump() for message in payload.history],
+            model=payload.model,
+            timeout_seconds=float(os.getenv("OPENCODE_TIMEOUT_SECONDS", "90")),
+        )
+        logger.warning("OpenCode follow-up done answer_length=%s", len(answer))
+    except HTTPException:
+        raise
+    except Exception as caught:
+        logger.exception("OpenCode follow-up failed")
+        detail = str(caught).strip() or "Die Rückfrage konnte nicht beantwortet werden."
+        if not isinstance(caught, RuntimeError):
+            detail = "Die Rückfrage konnte nicht beantwortet werden."
+        raise HTTPException(status_code=502, detail=detail) from caught
+
+    return FollowUpResponse(answer=answer)
 
 
 @router.post("/rephrase", response_model=RephraseResponse)

@@ -1,12 +1,16 @@
 import { useEffect, useRef, useState } from "react";
 import { BookOpenText, CircleHelp, Download, Loader2, Mic, Moon, Redo2, SearchCheck, Settings, Square, Sun, Undo2, X } from "lucide-react";
 import type { AnalysisMode, ModelOption, OpenCodeModel, WritingStyle } from "../types";
+import { ModelSettings } from "./ModelSettings";
 
 interface ToolbarProps {
   style: WritingStyle;
-  model: OpenCodeModel;
+  model: OpenCodeModel | "";
   mode: AnalysisMode;
   models: ModelOption[];
+  modelStorageError?: string;
+  onModelSave: (option: ModelOption, previousId?: OpenCodeModel) => string | undefined;
+  onModelRemove: (id: OpenCodeModel) => string | undefined;
   canUndo: boolean;
   canRedo: boolean;
   isChecking: boolean;
@@ -32,6 +36,9 @@ export function Toolbar({
   model,
   mode,
   models,
+  modelStorageError,
+  onModelSave,
+  onModelRemove,
   canUndo,
   canRedo,
   isChecking,
@@ -194,7 +201,7 @@ export function Toolbar({
             className={`primaryButton${mode === "Lektorieren" ? " editorialButton" : ""}`}
             onClick={onCheck}
             onPointerDown={onCheckPointer}
-            disabled={isChecking}
+            disabled={isChecking || !model}
           >
             {isChecking ? (
               <Loader2 size={16} className="spin" />
@@ -215,7 +222,7 @@ export function Toolbar({
                 type="button"
                 className={`iconButton settingsToggle${settingsOpen ? " settingsToggleActive" : ""}`}
                 onClick={() => setSettingsOpen((open) => !open)}
-                title={`Einstellungen – Modell: ${models.find((option) => option.id === model)?.displayName ?? model}`}
+                title={`Einstellungen – Modell: ${models.find((option) => option.id === model)?.displayName ?? "Kein Modell ausgewählt"}`}
                 aria-label="Einstellungen"
                 aria-haspopup="true"
                 aria-expanded={settingsOpen}
@@ -228,20 +235,7 @@ export function Toolbar({
                     <strong>Einstellungen</strong>
                     <span>Analysemodell und Audioeingang festlegen.</span>
                   </div>
-                  <label>
-                    <span>Modell</span>
-                    <select
-                      className="modelSelect"
-                      value={model}
-                      onChange={(event) => onModelChange(event.target.value as OpenCodeModel)}
-                    >
-                      {models.map((option) => (
-                        <option key={option.id} value={option.id}>
-                          {option.displayName}
-                        </option>
-                      ))}
-                    </select>
-                  </label>
+                  <ModelSettings model={model} models={models} storageError={modelStorageError} onModelChange={onModelChange} onModelSave={onModelSave} onModelRemove={onModelRemove} />
                   <label className="settingsAudioControl">
                     <span>Mikrofon</span>
                     <select

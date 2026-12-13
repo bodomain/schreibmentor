@@ -3,9 +3,9 @@ import { BookOpenText, CircleCheck, Loader2, SearchCheck } from "lucide-react";
 import type {
   AnalysisMode,
   CheckResponse,
+  FollowUpContext,
   Language,
   LanguageDirection,
-  OpenCodeModel,
   TextRevision,
   WritingStyle,
 } from "./types";
@@ -13,7 +13,7 @@ import { checkText, transcribeAudio } from "./services/api";
 import { TextEditor } from "./components/TextEditor";
 import { Toolbar } from "./components/Toolbar";
 import { SuggestionPanel } from "./components/SuggestionPanel";
-import { DEFAULT_MODEL, modelOptions } from "./modelOptions";
+import { useModelSettings } from "./hooks/useModelSettings";
 
 const starterText =
   "Das ist ein sehr sehr wichtiger Text, der eigentlich zeigen soll, wie gut dieser Schreibassistent funktioniert. Im Vorraus prüft er Standart-Fehler und macht Vorschläge.";
@@ -119,7 +119,7 @@ export function App() {
   const [languageDirection, setLanguageDirection] = useState<LanguageDirection>("DE-DE");
   const [style, setStyle] = useState<WritingStyle>("Neutral");
   const [mode, setMode] = useState<AnalysisMode>("Prüfen");
-  const [model, setModel] = useState<OpenCodeModel>(DEFAULT_MODEL);
+  const { model, models, storageError, selectModel, saveModel, removeModel } = useModelSettings();
   const [analysis, setAnalysis] = useState<CheckResponse>({
     corrected_text: "",
     explanation: "Noch keine Prüfung gestartet. Schreibe oder füge einen Text ein und klicke auf „Prüfen“.",
@@ -130,6 +130,8 @@ export function App() {
   const [redoStack, setRedoStack] = useState<string[]>([]);
   const [isChecking, setIsChecking] = useState(false);
   const [revision, setRevision] = useState<TextRevision | null>(null);
+  const [followUpContext, setFollowUpContext] = useState<FollowUpContext | null>(null);
+  const [followUpKey, setFollowUpKey] = useState(0);
   const [error, setError] = useState<string | undefined>();
   const [statusMessage, setStatusMessage] = useState<string | undefined>();
   const [splitRatio, setSplitRatio] = useState<number>(getStoredSplit);
@@ -246,12 +248,29 @@ export function App() {
 
   async function runCheck(nextText = text) {
     if (isChecking) return;
+    if (!model) {
+      setError("Füge unter Einstellungen ein Modell hinzu, um Texte zu prüfen.");
+      return;
+    }
     setIsChecking(true);
     setError(undefined);
     setStatusMessage(mode === "Lektorieren" ? "Lektorat gestartet …" : "Prüfung gestartet …");
     try {
       const payload = await checkText(nextText, sourceLanguage, targetLanguage, style, model, mode);
-      setAnalysis({ ...payload, comments: payload.comments ?? [] });
+      const comments = payload.comments ?? [];
+      setAnalysis({ ...payload, comments });
+      setFollowUpContext({
+        originalText: nextText,
+        correctedText: payload.corrected_text,
+        explanation: payload.explanation,
+        comments,
+        sourceLanguage,
+        targetLanguage,
+        style,
+        model,
+        mode,
+      });
+      setFollowUpKey((key) => key + 1);
       setRevision(
         payload.corrected_text && payload.corrected_text !== nextText
           ? { original: nextText, corrected: payload.corrected_text }
@@ -437,6 +456,7 @@ export function App() {
     setRevision(null);
     setStatusMessage(undefined);
     setError(undefined);
+    setFollowUpContext(null);
     setAnalysis({
       corrected_text: "",
       explanation:
@@ -453,6 +473,7 @@ export function App() {
     const { source, target } = languagesFor(nextDirection);
     setLanguageDirection(nextDirection);
     setRevision(null);
+    setFollowUpContext(null);
     setStatusMessage(undefined);
     setError(undefined);
     setAnalysis({
@@ -506,12 +527,15 @@ export function App() {
         style={style}
         model={model}
         mode={mode}
-        models={modelOptions}
+        models={models}
+        modelStorageError={storageError}
+        onModelSave={saveModel}
+        onModelRemove={removeModel}
         canUndo={undoStack.length > 0}
         canRedo={redoStack.length > 0}
         isChecking={isChecking}
         onStyleChange={setStyle}
-        onModelChange={setModel}
+        onModelChange={selectModel}
         onCheck={triggerCheckFromButton}
         onCheckPointer={triggerCheckFromButton}
         onUndo={undo}
@@ -606,6 +630,8 @@ export function App() {
             isChecking={isChecking}
             revision={revision}
             stats={computeStats(text)}
+            followUpContext={followUpContext}
+            followUpKey={followUpKey}
             onUseCorrection={() => commitText(analysis.corrected_text)}
             onTargetLanguageChange={(nextLanguage) =>
               changeLanguageDirection(`${sourceLanguage}-${nextLanguage}` as LanguageDirection)

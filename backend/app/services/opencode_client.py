@@ -1,6 +1,7 @@
 import os
 import json
 import re
+import uuid
 from pathlib import Path
 from typing import Any
 
@@ -8,7 +9,7 @@ import httpx
 from dotenv import load_dotenv
 
 from app.models.schemas import EditorialComment, Issue
-from app.prompts.analysis import ANALYSIS_PROMPT, editorial_prompt, orthography_prompt
+from app.prompts.analysis import ANALYSIS_PROMPT, editorial_prompt, followup_context, orthography_prompt
 from app.services.text_processor import make_issue
 
 
@@ -17,35 +18,127 @@ load_dotenv(PROJECT_ROOT / ".env")
 load_dotenv(PROJECT_ROOT / "backend" / ".env", override=False)
 
 
-OPENCODE_GO_URL = "https://opencode.ai/zen/go/v1/chat/completions"
-OPENCODE_ZEN_URL = "https://opencode.ai/zen/v1/chat/completions"
+OPENCODE_GO_URL = "https://opencode.ai/inference/go/openai/v1/chat/completions"
+OPENCODE_ZEN_URL = "https://opencode.ai/inference/openai/v1/chat/completions"
 OPENAI_URL = "https://api.openai.com/v1/chat/completions"
 
 
+class LLMProviderError(RuntimeError):
+    """A provider failure that is safe to display to the user."""
+
+
+def current_opencode_url(url: str) -> str:
+    for old, new in [
+        ("https://opencode.ai/zen/go/v1/", "https://opencode.ai/inference/go"),
+        ("https://opencode.ai/zen/v1/", "https://opencode.ai/inference"),
+        ("https://opencode.ai/inference/go/v1/", "https://opencode.ai/inference/go"),
+        ("https://opencode.ai/inference/v1/", "https://opencode.ai/inference"),
+    ]:
+        if url.startswith(old):
+            path = url.removeprefix(old)
+            namespace = "anthropic" if path == "messages" else "openai"
+            return f"{new}/{namespace}/v1/{path}"
+    return url
+
+
+def opencode_model_url(url: str, model: str) -> str:
+    # Explicit custom gateways keep their configured protocol and full URL.
+    suffix = "/openai/v1/chat/completions"
+    if not url.startswith("https://opencode.ai/inference/") or not url.endswith(suffix):
+        return url
+    base = url.removesuffix(suffix)
+    if model.startswith(("qwen", "claude-")) or (model.startswith("minimax-") and model != "minimax-m3.1-flash"):
+        return base + "/anthropic/v1/messages"
+    if model.startswith(("gpt-", "grok-", "muse-")):
+        return base + "/openai/v1/responses"
+    return url
+
+
 class OpenCodeClient:
-    """Chat-completions adapter supporting OpenCode (zen) and OpenAI backends."""
+    """OpenCode inference and OpenAI adapter for text completion workflows."""
 
     def __init__(self) -> None:
         self.opencode_api_key = os.getenv("OPENCODE_API_KEY") or os.getenv("OPENCODE_GO_API_KEY")
-        self.opencode_api_url = os.getenv("OPENCODE_API_URL", OPENCODE_GO_URL)
+        self.opencode_go_api_key = os.getenv("OPENCODE_GO_API_KEY") or os.getenv("OPENCODE_API_KEY")
+        self.opencode_api_url = current_opencode_url(os.getenv("OPENCODE_API_URL") or OPENCODE_GO_URL)
+        self.opencode_zen_api_url = current_opencode_url(os.getenv("OPENCODE_ZEN_API_URL") or OPENCODE_ZEN_URL)
         self.openai_api_key = os.getenv("OPENAI_API_KEY") or os.getenv("OPENAI")
         self.openai_api_url = os.getenv("OPENAI_API_URL", OPENAI_URL)
         self.model = os.getenv("OPENCODE_MODEL", "opencode-go/qwen3.7-plus")
         self.timeout = float(os.getenv("OPENCODE_TIMEOUT_SECONDS", "90"))
+        # OpenCode Go requires a stable session ID so requests can be routed and
+        # prompt caching can work. Keep one per client instance, overridable via env.
+        self.session_id = os.getenv("OPENCODE_SESSION_ID") or f"schreibmentor-{uuid.uuid4().hex[:12]}"
+        self.user_agent = os.getenv("OPENCODE_USER_AGENT", "schreibmentor/0.1")
+
+    def _headers(self, key: str, url: str) -> dict[str, str]:
+        """Build request headers, adding the OpenCode session header where required."""
+        headers = {
+            "Authorization": f"Bearer {key}",
+            "Content-Type": "application/json",
+            "User-Agent": self.user_agent,
+        }
+        if "opencode.ai" in url:
+            headers["x-opencode-session"] = self.session_id
+        if url.endswith("/messages"):
+            headers["anthropic-version"] = "2023-06-01"
+        return headers
 
     def _resolve_endpoint(self, model: str | None) -> tuple[str, str, str]:
         raw = model or self.model
         if raw.startswith("openai/"):
             return self.openai_api_url, self.openai_api_key or "", raw.removeprefix("openai/")
         if raw.startswith("opencode/"):
-            return OPENCODE_ZEN_URL, self.opencode_api_key or "", raw.removeprefix("opencode/")
-        return self.opencode_api_url, self.opencode_api_key or "", raw.removeprefix("opencode-go/")
+            bare = raw.removeprefix("opencode/")
+            return opencode_model_url(self.opencode_zen_api_url, bare), self.opencode_api_key or "", bare
+        bare = raw.removeprefix("opencode-go/")
+        return opencode_model_url(self.opencode_api_url, bare), self.opencode_go_api_key or "", bare
 
     def _is_configured(self, model: str | None) -> bool:
         raw = model or self.model
         if raw.startswith("openai/"):
             return bool(self.openai_api_key)
+        if not raw.startswith("opencode/"):
+            return bool(self.opencode_go_api_key)
         return bool(self.opencode_api_key)
+
+    async def _post(
+        self, client: httpx.AsyncClient, url: str, *, headers: dict[str, str], json: dict[str, Any],
+    ) -> httpx.Response:
+        payload = protocol_request(url, json)
+        provider = "OpenCode Go" if "/go/" in url else "OpenCode" if "opencode.ai" in url else "OpenAI"
+        try:
+            response = await client.post(url, headers=headers, json=payload)
+        except httpx.ConnectTimeout as error:
+            raise LLMProviderError(
+                f"Die Verbindung zu {provider} konnte nicht rechtzeitig aufgebaut werden. Bitte Netzwerk und DNS-Einstellungen prüfen."
+            ) from error
+        except httpx.ConnectError as error:
+            raise LLMProviderError(
+                f"{provider} ist derzeit nicht erreichbar. Bitte die Netzwerkverbindung und DNS-Einstellungen prüfen."
+            ) from error
+        except httpx.ReadTimeout as error:
+            raise LLMProviderError(
+                f"Die Antwort von {provider} hat zu lange gedauert. Bitte erneut versuchen oder einen kürzeren Text verwenden."
+            ) from error
+        if response.is_error:
+            try:
+                error = response.json().get("error", {})
+                code = error.get("code") if isinstance(error, dict) else None
+            except (ValueError, AttributeError):
+                code = None
+            if code == "api_key_expired":
+                message = f"Der API-Schlüssel für {provider} ist abgelaufen. Bitte einen neuen Schlüssel im Backend hinterlegen."
+            elif response.status_code == 401:
+                message = f"{provider} hat den API-Schlüssel abgelehnt. Bitte den hinterlegten Schlüssel prüfen."
+            elif response.status_code == 404:
+                message = f"Das gewählte Modell oder der Endpoint ist bei {provider} nicht verfügbar."
+            elif response.status_code == 429:
+                message = f"Das Anfragelimit oder Guthaben bei {provider} ist ausgeschöpft."
+            else:
+                message = f"{provider} hat die Anfrage abgelehnt (HTTP {response.status_code})."
+            raise LLMProviderError(message)
+        return response
 
     async def analyze(self, text: str, language: str, style: str, timeout_seconds: float | None = None) -> list[Issue]:
         if not self._is_configured(self.model):
@@ -55,9 +148,10 @@ class OpenCodeClient:
         timeout = timeout_seconds if timeout_seconds is not None else self.timeout
         url, key, bare_model = self._resolve_endpoint(self.model)
         async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=5)) as client:
-            response = await client.post(
+            response = await self._post(
+                client,
                 url,
-                headers={"Authorization": f"Bearer {key}"},
+                headers=self._headers(key, url),
                 json={
                     "model": bare_model,
                     "messages": [
@@ -70,8 +164,7 @@ class OpenCodeClient:
                         },
                         {"role": "user", "content": prompt},
                     ],
-                    "temperature": temperature_for_model(bare_model),
-                    "max_tokens": 700,
+                    **completion_parameters(self.model, 700, temperature_for_model(bare_model)),
                     "response_format": {"type": "json_object"},
                 },
             )
@@ -101,9 +194,10 @@ class OpenCodeClient:
         timeout = timeout_seconds if timeout_seconds is not None else self.timeout
         url, key, bare_model = self._resolve_endpoint(model)
         async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=5)) as client:
-            response = await client.post(
+            response = await self._post(
+                client,
                 url,
-                headers={"Authorization": f"Bearer {key}"},
+                headers=self._headers(key, url),
                 json={
                     "model": bare_model,
                     "messages": [
@@ -118,8 +212,7 @@ class OpenCodeClient:
                         },
                         {"role": "user", "content": prompt},
                     ],
-                    "temperature": temperature_for_model(bare_model),
-                    "max_tokens": 1800,
+                    **completion_parameters(model or self.model, 1800, temperature_for_model(bare_model)),
                     "response_format": {"type": "json_object"},
                 },
             )
@@ -148,9 +241,10 @@ class OpenCodeClient:
         timeout = timeout_seconds if timeout_seconds is not None else self.timeout
         url, key, bare_model = self._resolve_endpoint(model)
         async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=5)) as client:
-            response = await client.post(
+            response = await self._post(
+                client,
                 url,
-                headers={"Authorization": f"Bearer {key}"},
+                headers=self._headers(key, url),
                 json={
                     "model": bare_model,
                     "messages": [
@@ -165,13 +259,121 @@ class OpenCodeClient:
                         },
                         {"role": "user", "content": prompt},
                     ],
-                    "temperature": temperature_for_editorial_model(bare_model),
-                    "max_tokens": 3200,
+                    **completion_parameters(model or self.model, 3200, temperature_for_editorial_model(bare_model)),
                     "response_format": {"type": "json_object"},
                 },
             )
             response.raise_for_status()
             return normalize_editorial_response(response.json(), text)
+
+    async def answer_followup(
+        self,
+        *,
+        question: str,
+        original_text: str,
+        corrected_text: str,
+        explanation: str,
+        comments: list[dict[str, str]],
+        source_language: str,
+        target_language: str,
+        style: str,
+        mode: str,
+        history: list[dict[str, str]],
+        model: str | None = None,
+        timeout_seconds: float | None = None,
+    ) -> str:
+        if not self._is_configured(model):
+            raise RuntimeError("Kein Sprachmodell für Rückfragen konfiguriert.")
+
+        context = followup_context(
+            original_text=original_text,
+            corrected_text=corrected_text,
+            explanation=explanation,
+            comments=comments,
+            source_language=source_language,
+            target_language=target_language,
+            style=style,
+            mode=mode,
+        )
+        messages: list[dict[str, str]] = [
+            {
+                "role": "system",
+                "content": (
+                    "Du bist der Schreibassistent, der diesen Text gerade geprüft hat. "
+                    "Beantworte Rückfragen knapp, konkret und auf Deutsch. "
+                    "Nenne die relevante Stelle und die Regel oder den stilistischen Grund. "
+                    "Erfinde keine Fakten und keine Korrekturen, die nicht aus dem Text folgen. "
+                    "Wenn etwas nicht aus dem Kontext hervorgeht, sage das in einem Satz. "
+                    "Antworte in normalem Text, nicht als JSON."
+                ),
+            },
+            {"role": "user", "content": context},
+        ]
+        for item in history[-8:]:
+            role = item.get("role")
+            content = str(item.get("content") or "").strip()
+            if role in {"user", "assistant"} and content:
+                messages.append({"role": role, "content": content})
+        messages.append({"role": "user", "content": question.strip()})
+
+        timeout = timeout_seconds if timeout_seconds is not None else self.timeout
+        url, key, bare_model = self._resolve_endpoint(model)
+        async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=5)) as client:
+            response = await self._post(
+                client,
+                url,
+                headers=self._headers(key, url),
+                json={
+                    "model": bare_model,
+                    "messages": messages,
+                    **completion_parameters(model or self.model, 900, temperature_for_model(bare_model)),
+                },
+            )
+            response.raise_for_status()
+            answer = extract_message_text(response.json())
+        if not answer:
+            raise RuntimeError("Die Antwort des Sprachmodells war leer.")
+        return answer
+
+
+def protocol_request(url: str, payload: dict[str, Any]) -> dict[str, Any]:
+    if url.endswith("/messages"):
+        return {
+            "model": payload["model"],
+            "system": "\n".join(item["content"] for item in payload["messages"] if item["role"] == "system"),
+            "messages": [item for item in payload["messages"] if item["role"] != "system"],
+            "max_tokens": payload.get("max_tokens", payload.get("max_completion_tokens", 1800)),
+            "temperature": payload.get("temperature", 0.1),
+        }
+    if url.endswith("/responses"):
+        result: dict[str, Any] = {
+            "model": payload["model"],
+            "input": payload["messages"],
+            "max_output_tokens": payload.get("max_tokens", payload.get("max_completion_tokens", 1800)),
+            "store": False,
+        }
+        if "response_format" in payload:
+            result["text"] = {"format": payload["response_format"]}
+        if "temperature" in payload:
+            result["temperature"] = payload["temperature"]
+        if payload["model"] in {"gpt-6-luna", "gpt-5.6-luna"}:
+            result["reasoning"] = {"effort": "none"}
+        return result
+    return payload
+
+
+def completion_parameters(model: str, token_limit: int, temperature: float) -> dict[str, Any]:
+    if model == "openai/gpt-6-luna":
+        # Keep correction requests fast and allow temperature with this model.
+        return {
+            "max_completion_tokens": token_limit,
+            "reasoning_effort": "none",
+            "temperature": temperature,
+        }
+    if model.startswith("openai/"):
+        # Other OpenAI models keep their own sampling and reasoning defaults.
+        return {"max_completion_tokens": token_limit}
+    return {"max_tokens": token_limit, "temperature": temperature}
 
 
 def temperature_for_model(model: str) -> float:
@@ -261,15 +463,49 @@ def normalize_editorial_response(
     return corrected, explanation, comments
 
 
+def extract_message_text(payload: dict[str, Any] | list[Any]) -> str:
+    content = _extract_content(payload)
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        parts: list[str] = []
+        for item in content:
+            if isinstance(item, str):
+                parts.append(item)
+            elif isinstance(item, dict) and isinstance(item.get("text"), str):
+                parts.append(item["text"])
+        return "\n".join(part.strip() for part in parts if part.strip())
+    return ""
+
+
 def _extract_content(payload: dict[str, Any] | list[Any]) -> Any:
     if isinstance(payload, dict):
         choices = payload.get("choices")
         if isinstance(choices, list) and choices:
             message = choices[0].get("message") if isinstance(choices[0], dict) else None
-            if isinstance(message, dict) and isinstance(message.get("content"), str):
-                return message["content"]
+            if isinstance(message, dict):
+                if isinstance(message.get("content"), str):
+                    return message["content"]
+                if isinstance(message.get("content"), list):
+                    return _text_parts(message["content"])
+        if isinstance(payload.get("content"), list):
+            return _text_parts(payload["content"])
+        if isinstance(payload.get("output"), list):
+            if payload.get("status") == "incomplete":
+                raise LLMProviderError("Die Modellantwort wurde vorzeitig beendet. Bitte einen kürzeren Text versuchen.")
+            return "\n".join(
+                _text_parts(item.get("content", []))
+                for item in payload["output"] if isinstance(item, dict) and item.get("type") == "message"
+            )
         return payload
     return payload
+
+
+def _text_parts(parts: list[Any]) -> str:
+    return "\n".join(
+        part["text"] for part in parts
+        if isinstance(part, dict) and part.get("type") in {"text", "output_text"} and isinstance(part.get("text"), str)
+    )
 
 
 def _loads_json(content: str) -> Any:

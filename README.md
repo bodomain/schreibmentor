@@ -5,6 +5,7 @@ Ein Duden-Mentor inspirierter Schreibassistent fuer deutsche und englische Texte
 ## Funktionen
 
 - Textanalyse fuer Rechtschreibung, Grammatik, Zeichensetzung und Stil
+- Rueckfragen zu den Hinweisen einer Pruefung oder eines Lektorats
 - Eigener Lektoratsmodus fuer Ausdruck, Stil und Lesbarkeit mit begruendeten Kommentaren und Formulierungsvorschlaegen
 - Sprachprüfung und Lektorat für deutsche und englische Texte
 - Korrekturstile Neutral, Formell, Locker und Akademisch
@@ -40,6 +41,8 @@ Das Projekt nutzt zwei Container:
 
 Diese Trennung haelt Python- und Node-Builds sauber getrennt und bildet die spaetere Produktionsstruktur besser ab als ein einzelner All-in-one-Container. Beide Container nutzen Host-Networking: FastAPI hoert auf `127.0.0.1:8618`, nginx hoert auf `127.0.0.1:8619` und proxyt `/api` zu `127.0.0.1:8618`. Das vermeidet Docker-Bridge-Probleme beim OpenCode-Zugriff.
 
+Das Backend verwendet feste DNS-Server (`1.1.1.1` und `1.0.0.1`), damit ein WLAN- oder Routerwechsel keine veralteten DNS-Adressen im laufenden Container hinterlässt. Die Server lassen sich über `BACKEND_DNS_PRIMARY` und `BACKEND_DNS_SECONDARY` in `.env` ändern. Danach `docker compose up -d` ausführen, damit der Container mit der neuen DNS-Konfiguration erstellt wird. Verbindungs- und Antwortzeitüberschreitungen werden in der App getrennt von API-Schlüsselfehlern angezeigt.
+
 ```bash
 cp .env.example .env
 # optional: OPENCODE_GO_API_KEY in .env setzen
@@ -60,19 +63,25 @@ docker compose down
 ## OpenCode-Konfiguration
 
 Die App liest `.env` aus dem Projektroot oder aus `backend/.env`.
+Die Textprüfung, das Lektorat und Rückfragen verwenden standardmäßig `openai/gpt-6-luna` und benötigen dafür `OPENAI` oder `OPENAI_API_KEY`. Im Modellmenü lassen sich alternativ OpenCode-Modelle auswählen.
+Unter **Einstellungen → Modelle verwalten** können alle Modelle einschließlich der Vorgaben bearbeitet und aus der Auswahl entfernt werden. **Modell hinzufügen** nimmt weitere Textmodelle von OpenAI, OpenCode Go und OpenCode Console auf. Dafür Anbieter und dessen Modell-ID angeben; ein Anzeigename ist optional. Die gesamte Liste und die aktuelle Auswahl werden lokal im Browser gespeichert; entfernte Vorgaben erscheinen nach dem Neuladen nicht erneut. Der API-Schlüssel des jeweiligen Anbieters bleibt in der Backend-Konfiguration.
 
 ```bash
 OPENCODE_GO_API_KEY=dein_key
-OPENCODE_API_URL=https://opencode.ai/zen/go/v1/chat/completions
+OPENCODE_API_URL=https://opencode.ai/inference/go/openai/v1/chat/completions
+OPENCODE_ZEN_API_URL=https://opencode.ai/inference/openai/v1/chat/completions
 OPENCODE_MODEL=qwen3.7-plus
 OPENCODE_CHECK_TIMEOUT_SECONDS=60
 OPENCODE_ENABLE_CHECK_LLM=true
+OPENCODE_SESSION_ID=
+OPENCODE_USER_AGENT=schreibmentor/0.1
 OPENAI=dein_openai_key
 OPENAI_TTS_MODEL=gpt-4o-mini-tts
 OPENAI_TTS_VOICE=marin
 ```
 
 `OPENCODE_API_URL` und `OPENCODE_MODEL` haben diese Werte bereits als Defaults. Ohne Key nutzt das Backend lokale Heuristiken.
+OpenCode nutzt die [Inference-API](https://opencode.ai/v2/docs/console/harnesses/). Das Backend wählt je nach Modell Chat Completions, Anthropic Messages (Qwen, Claude und MiniMax außer M3.1 Flash) oder OpenAI Responses (GPT, Grok und Muse). Alte `https://opencode.ai/zen/...`-URLs werden automatisch auf die neuen Endpoints umgestellt. Eigene Gateway-URLs bleiben erhalten. `OPENCODE_GO_API_KEY` wird für Go bevorzugt, `OPENCODE_API_KEY` für OpenCode Console; wenn nur einer gesetzt ist, wird er für beide verwendet. Go-Anfragen senden weiterhin einen stabilen `x-opencode-session`-Header. Abgelaufene Schlüssel und andere Anbieterfehler werden in den Hinweisen angezeigt.
 `OPENCODE_ENABLE_CHECK_LLM=true` sendet bei "Pruefen" zusaetzlich eine OpenCode-Anfrage. Lokale Treffer bleiben immer erhalten; wenn OpenCode nicht rechtzeitig antwortet, werden lokale Treffer zurueckgegeben.
 
 ## Frontend starten
@@ -95,6 +104,7 @@ npm run build
 ## API
 
 - `POST /api/check`
+- `POST /api/followup` mit Frage, Prüfungskontext und bisherigem Verlauf; liefert `{ "answer": "..." }`
 - `POST /api/correct`
 - `POST /api/rephrase`
 - `POST /api/transcribe`

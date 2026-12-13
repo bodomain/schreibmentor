@@ -1,12 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, Gauge, Loader2, MessageSquareText, Pause, Play, ScanText, Square, Volume2 } from "lucide-react";
-import type { AnalysisMode, EditorialComment, Language, TextRevision } from "../types";
+import { Check, Gauge, Loader2, MessageSquareText, Pause, Play, ScanText, Send, Square, Volume2 } from "lucide-react";
+import type { AnalysisMode, EditorialComment, FollowUpContext, FollowUpTurn, Language, TextRevision } from "../types";
+import { askFollowUp } from "../services/api";
 import { diffWords } from "../utils/diff";
 import { useSpeechPlayback } from "../hooks/useSpeechPlayback";
 import { Toggle } from "./Toggle";
 import { LanguageSwitch } from "./LanguageSwitch";
 
-const MIN_EXPLANATION_HEIGHT = 110;
+const MIN_EXPLANATION_HEIGHT = 220;
 const MAX_EXPLANATION_HEIGHT = 560;
 const EXPLANATION_HEIGHT_STORAGE_KEY = "explanationPanelHeight";
 
@@ -49,6 +50,8 @@ interface SuggestionPanelProps {
     words: number;
     sentences: number;
   };
+  followUpContext: FollowUpContext | null;
+  followUpKey: number;
   onUseCorrection: () => void;
   onTargetLanguageChange: (language: Language) => void;
 }
@@ -63,6 +66,8 @@ export function SuggestionPanel({
   isChecking,
   revision,
   stats,
+  followUpContext,
+  followUpKey,
   onUseCorrection,
   onTargetLanguageChange,
 }: SuggestionPanelProps) {
@@ -72,12 +77,68 @@ export function SuggestionPanel({
   const [isResizingExplanation, setIsResizingExplanation] = useState(false);
   const explanationRef = useRef<HTMLElement>(null);
   const resizeStartRef = useRef({ pointerY: 0, height: MIN_EXPLANATION_HEIGHT });
+  const followUpRequestRef = useRef(0);
+  const followUpEndRef = useRef<HTMLDivElement>(null);
+  const [followUps, setFollowUps] = useState<FollowUpTurn[]>([]);
+  const [followUpDraft, setFollowUpDraft] = useState("");
+  const [isAskingFollowUp, setIsAskingFollowUp] = useState(false);
+  const [followUpError, setFollowUpError] = useState<string | undefined>();
   const speech = useSpeechPlayback(correctedText, targetLanguage);
 
   const segments = useMemo(
     () => (revision && !isTranslation ? diffWords(revision.original, revision.corrected) : null),
     [isTranslation, revision],
   );
+
+  useEffect(() => {
+    followUpRequestRef.current += 1;
+    setFollowUps([]);
+    setFollowUpDraft("");
+    setFollowUpError(undefined);
+    setIsAskingFollowUp(false);
+  }, [followUpKey]);
+
+  useEffect(() => {
+    followUpEndRef.current?.scrollIntoView({ block: "nearest" });
+  }, [followUps, isAskingFollowUp]);
+
+  const followUpPrompts = mode === "Lektorieren"
+    ? ["Warum diese Formulierung?", "Kann das knapper werden?", "Passt der Ton?"]
+    : ["Warum wurde das geändert?", "Welche Regel gilt hier?", "Gibt es eine Alternative?"];
+
+  async function submitFollowUp(question: string) {
+    const trimmed = question.trim();
+    if (!followUpContext || !trimmed || isAskingFollowUp) return;
+
+    const requestId = followUpRequestRef.current + 1;
+    followUpRequestRef.current = requestId;
+    setIsAskingFollowUp(true);
+    setFollowUpError(undefined);
+    try {
+      const answer = await askFollowUp({
+        question: trimmed,
+        originalText: followUpContext.originalText,
+        correctedText: followUpContext.correctedText,
+        explanation: followUpContext.explanation,
+        comments: followUpContext.comments,
+        sourceLanguage: followUpContext.sourceLanguage,
+        targetLanguage: followUpContext.targetLanguage,
+        style: followUpContext.style,
+        model: followUpContext.model,
+        mode: followUpContext.mode,
+        history: followUps,
+      });
+      if (requestId !== followUpRequestRef.current) return;
+      if (!answer.trim()) throw new Error("Die Antwort war leer.");
+      setFollowUps((current) => [...current, { role: "user", content: trimmed }, { role: "assistant", content: answer.trim() }]);
+      setFollowUpDraft((current) => (current.trim() === trimmed ? "" : current));
+    } catch (caught) {
+      if (requestId !== followUpRequestRef.current) return;
+      setFollowUpError(caught instanceof Error ? caught.message : "Rückfrage fehlgeschlagen");
+    } finally {
+      if (requestId === followUpRequestRef.current) setIsAskingFollowUp(false);
+    }
+  }
 
   useEffect(() => {
     if (!isResizingExplanation) return;
@@ -308,40 +369,105 @@ export function SuggestionPanel({
         >
           <span aria-hidden="true" />
         </div>
-        <div className="explainHeading">
-          <MessageSquareText size={16} aria-hidden="true" />
-          <h2 className="panelTitle">{mode === "Lektorieren" ? "Lektoratskommentare" : "Hinweise zur Prüfung"}</h2>
-        </div>
-        <p className="explanationSummary">{explanation}</p>
-        {comments.length > 0 && (
-          <div className="editorialComments">
-            {comments.map((comment, index) => (
-              <article className="editorialComment" key={`${comment.category}-${comment.title}-${index}`}>
-                <div className="commentHeader">
-                  <span className={`commentCategory category${comment.category}`}>{comment.category}</span>
-                  <h3>{comment.title}</h3>
-                </div>
-                <p>{comment.comment}</p>
-                {(comment.original || comment.suggestion) && (
-                  <div className="commentRewrite">
-                    {comment.original && (
-                      <span>
-                        <small>Original</small>
-                        <del>{comment.original}</del>
-                      </span>
-                    )}
-                    {comment.suggestion && (
-                      <span>
-                        <small>Vorschlag</small>
-                        <ins>{comment.suggestion}</ins>
-                      </span>
-                    )}
-                  </div>
-                )}
-              </article>
-            ))}
+        <div className="explainBody">
+          <div className="explainHeading">
+            <MessageSquareText size={16} aria-hidden="true" />
+            <h2 className="panelTitle">{mode === "Lektorieren" ? "Lektoratskommentare" : "Hinweise zur Prüfung"}</h2>
           </div>
-        )}
+          <p className="explanationSummary">{explanation}</p>
+          {comments.length > 0 && (
+            <div className="editorialComments">
+              {comments.map((comment, index) => (
+                <article className="editorialComment" key={`${comment.category}-${comment.title}-${index}`}>
+                  <div className="commentHeader">
+                    <span className={`commentCategory category${comment.category}`}>{comment.category}</span>
+                    <h3>{comment.title}</h3>
+                  </div>
+                  <p>{comment.comment}</p>
+                  {(comment.original || comment.suggestion) && (
+                    <div className="commentRewrite">
+                      {comment.original && (
+                        <span>
+                          <small>Original</small>
+                          <del>{comment.original}</del>
+                        </span>
+                      )}
+                      {comment.suggestion && (
+                        <span>
+                          <small>Vorschlag</small>
+                          <ins>{comment.suggestion}</ins>
+                        </span>
+                      )}
+                    </div>
+                  )}
+                </article>
+              ))}
+            </div>
+          )}
+          {followUps.length > 0 && (
+            <div className="followUpThread" aria-live="polite">
+              {followUps.map((turn, index) => (
+                <article
+                  className={`followUpMessage followUpMessage${turn.role === "user" ? "User" : "Assistant"}`}
+                  key={`${turn.role}-${index}`}
+                >
+                  <small>{turn.role === "user" ? "Du" : "Antwort"}</small>
+                  <p>{turn.content}</p>
+                </article>
+              ))}
+              <div ref={followUpEndRef} />
+            </div>
+          )}
+        </div>
+        <form
+          className="followUpForm"
+          onSubmit={(event) => {
+            event.preventDefault();
+            void submitFollowUp(followUpDraft);
+          }}
+        >
+          <label className="followUpLabel" htmlFor="follow-up-question">
+            Rückfrage
+          </label>
+          {followUpContext && followUps.length === 0 ? (
+            <div className="followUpChips" role="group" aria-label="Vorgeschlagene Rückfragen">
+              {followUpPrompts.map((prompt) => (
+                <button
+                  key={prompt}
+                  className="followUpChip"
+                  type="button"
+                  disabled={isAskingFollowUp || isChecking}
+                  onClick={() => void submitFollowUp(prompt)}
+                >
+                  {prompt}
+                </button>
+              ))}
+            </div>
+          ) : (
+            !followUpContext && <p className="followUpHint">Nach der Prüfung kannst du hier nachfragen.</p>
+          )}
+          <div className="followUpComposer">
+            <textarea
+              id="follow-up-question"
+              value={followUpDraft}
+              rows={2}
+              placeholder={followUpContext ? "Frage zur Prüfung stellen …" : "Zuerst prüfen, dann nachfragen"}
+              disabled={!followUpContext || isAskingFollowUp || isChecking}
+              onChange={(event) => setFollowUpDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Enter" && !event.shiftKey) {
+                  event.preventDefault();
+                  void submitFollowUp(followUpDraft);
+                }
+              }}
+            />
+            <button className="darkButton followUpSubmit" type="submit" disabled={!followUpContext || isAskingFollowUp || isChecking || !followUpDraft.trim()}>
+              {isAskingFollowUp ? <Loader2 size={14} className="spin" aria-hidden="true" /> : <Send size={14} aria-hidden="true" />}
+              {isAskingFollowUp ? "Antwortet" : "Fragen"}
+            </button>
+          </div>
+          {followUpError && <p className="followUpError" role="alert">{followUpError}</p>}
+        </form>
       </section>
     </aside>
   );

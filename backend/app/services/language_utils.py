@@ -4,7 +4,7 @@ from typing import Literal
 from langdetect import detect, DetectorFactory
 from langdetect.lang_detect_exception import LangDetectException
 
-from app.services.opencode_client import OpenCodeClient
+from app.services.opencode_client import OpenCodeClient, completion_parameters, extract_message_text
 
 DetectorFactory.seed = 0
 
@@ -46,9 +46,10 @@ async def translate_text(
     try:
         import httpx
         async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=5)) as http_client:
-            response = await http_client.post(
+            response = await client._post(
+                http_client,
                 url,
-                headers={"Authorization": f"Bearer {key}"},
+                headers=client._headers(key, url),
                 json={
                     "model": bare_model,
                     "messages": [
@@ -61,13 +62,12 @@ async def translate_text(
                         },
                         {"role": "user", "content": prompt},
                     ],
-                    "temperature": 0.1,
-                    "max_tokens": 2000,
+                    **completion_parameters(model or client.model, 2000, 0.1),
                 },
             )
             response.raise_for_status()
             data = response.json()
-            content = data.get("choices", [{}])[0].get("message", {}).get("content", "")
+            content = extract_message_text(data)
             return content.strip() if content else text
     except Exception as e:
         logger.warning("Translation failed: %s", e)
