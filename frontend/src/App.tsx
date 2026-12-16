@@ -831,6 +831,8 @@ export function App() {
             onLanguageChange={changeSourceLanguage}
             onTextChange={commitText}
             onCheck={triggerCheckFromButton}
+            onUndo={undo}
+            onRedo={redo}
           />
         </div>
         <div

@@ -21,18 +21,12 @@ export function LanguagePairSwitch({
     const active =
       pair.direction === activeDirection &&
       (pair.translates ? mode === "Übersetzen" : mode !== "Übersetzen");
-    const classNames = [
-      active ? "pairActive" : "",
-      active && pair.translates ? "pairActiveTranslate" : "",
-    ]
-      .filter(Boolean)
-      .join(" ");
-
     return (
       <button
         key={pair.direction}
         type="button"
-        className={classNames || undefined}
+        data-pair={pair.direction}
+        className={active ? "pairActive" : undefined}
         aria-pressed={active}
         aria-label={pair.description}
         title={pair.description}

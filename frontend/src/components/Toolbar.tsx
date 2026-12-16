@@ -309,7 +309,19 @@ export function Toolbar({
                   </div>
                   <div className="shortcutRow">
                     <kbd>Esc</kbd>
-                    <span>Dialoge schließen</span>
+                    <span>Dialoge schließen / Vim-Normalmodus</span>
+                  </div>
+                  <div className="shortcutRow">
+                    <kbd>h j k l · w b e</kbd>
+                    <span>Vim: bewegen · gg / G für Zeilenanfang/-ende</span>
+                  </div>
+                  <div className="shortcutRow">
+                    <kbd>dd · yy · p · u</kbd>
+                    <span>Vim: Zeile löschen, kopieren, einfügen, rückgängig</span>
+                  </div>
+                  <div className="shortcutRow">
+                    <kbd>i · a · o</kbd>
+                    <span>Vim: Einfügen vor/nach Cursor oder neue Zeile</span>
                   </div>
                   <div className="shortcutRow">
                     <kbd>Tab</kbd>
