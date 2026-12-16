@@ -1,7 +1,32 @@
-export type Language = "DE" | "EN";
-export type LanguageDirection = "DE-DE" | "EN-EN" | "DE-EN" | "EN-DE";
+export type Language =
+  | "DE"
+  | "EN"
+  | "FR"
+  | "ES"
+  | "IT"
+  | "PT"
+  | "NL"
+  | "PL"
+  | "RU"
+  | "UK"
+  | "TR"
+  | "SV"
+  | "DA"
+  | "NO"
+  | "FI"
+  | "CS"
+  | "RO"
+  | "HU"
+  | "EL"
+  | "JA"
+  | "ZH"
+  | "KO"
+  | "AR";
+export type TranslationSource = Language | "AUTO";
+export type LanguagePair = "DE-DE" | "EN-EN" | "DE-EN" | "EN-DE";
+export type LanguageDirection = LanguagePair;
 export type WritingStyle = "Neutral" | "Formell" | "Locker" | "Akademisch";
-export type AnalysisMode = "Prüfen" | "Lektorieren";
+export type AnalysisMode = "Prüfen" | "Lektorieren" | "Übersetzen";
 export type ModelProvider = "openai" | "opencode-go" | "opencode";
 export type OpenCodeModel = `${ModelProvider}/${string}`;
 export type Category = "Rechtschreibung" | "Grammatik" | "Zeichensetzung" | "Stil";
@@ -63,4 +88,11 @@ export interface FollowUpContext {
 export interface FollowUpTurn {
   role: "user" | "assistant";
   content: string;
+}
+
+export interface TranslationResponse {
+  translation: string;
+  detected_source_language: Language | null;
+  alternatives: string[];
+  explanation: string;
 }

@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { Check, Gauge, Loader2, MessageSquareText, Pause, Play, ScanText, Send, Square, Volume2 } from "lucide-react";
+import { Check, Copy, Gauge, Languages, Loader2, MessageSquareText, Pause, Play, ScanText, Send, Square, Volume2 } from "lucide-react";
 import type { AnalysisMode, EditorialComment, FollowUpContext, FollowUpTurn, Language, TextRevision } from "../types";
+import { htmlLang } from "../languages";
 import { askFollowUp } from "../services/api";
 import { diffWords } from "../utils/diff";
 import { useSpeechPlayback } from "../hooks/useSpeechPlayback";
@@ -42,8 +43,10 @@ interface SuggestionPanelProps {
   comments: EditorialComment[];
   mode: AnalysisMode;
   targetLanguage: Language;
+  alternatives?: string[];
   isTranslation: boolean;
   isChecking: boolean;
+  isAutoTranslate?: boolean;
   revision: TextRevision | null;
   stats: {
     characters: number;
@@ -54,6 +57,8 @@ interface SuggestionPanelProps {
   followUpKey: number;
   onUseCorrection: () => void;
   onTargetLanguageChange: (language: Language) => void;
+  onAutoTranslateChange?: (enabled: boolean) => void;
+  onSelectTranslation?: (text: string) => void;
 }
 
 export function SuggestionPanel({
@@ -62,17 +67,25 @@ export function SuggestionPanel({
   comments,
   mode,
   targetLanguage,
+  alternatives = [],
   isTranslation,
   isChecking,
+  isAutoTranslate = false,
   revision,
   stats,
   followUpContext,
   followUpKey,
   onUseCorrection,
   onTargetLanguageChange,
+  onAutoTranslateChange,
+  onSelectTranslation,
 }: SuggestionPanelProps) {
+  const isTranslateMode = mode === "Übersetzen";
+  const resultLabel =
+    mode === "Lektorieren" ? "Lektorierte Fassung" : isTranslateMode ? "Übersetzung" : "Korrigierte Fassung";
   const [showMarks, setShowMarks] = useState(true);
   const [showChanges, setShowChanges] = useState(true);
+  const [copied, setCopied] = useState(false);
   const [explanationHeight, setExplanationHeight] = useState<number | null>(getStoredExplanationHeight);
   const [isResizingExplanation, setIsResizingExplanation] = useState(false);
   const explanationRef = useRef<HTMLElement>(null);
@@ -102,9 +115,41 @@ export function SuggestionPanel({
     followUpEndRef.current?.scrollIntoView({ block: "nearest" });
   }, [followUps, isAskingFollowUp]);
 
+  useEffect(() => {
+    setCopied(false);
+  }, [correctedText]);
+
+  async function copyTranslation() {
+    if (!correctedText) return;
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(correctedText);
+      } else {
+        throw new Error("Clipboard API nicht verfügbar");
+      }
+    } catch {
+      const helper = document.createElement("textarea");
+      helper.value = correctedText;
+      helper.setAttribute("readonly", "");
+      helper.style.position = "fixed";
+      helper.style.opacity = "0";
+      document.body.appendChild(helper);
+      helper.select();
+      try {
+        document.execCommand("copy");
+      } finally {
+        document.body.removeChild(helper);
+      }
+    }
+    setCopied(true);
+    window.setTimeout(() => setCopied(false), 1800);
+  }
+
   const followUpPrompts = mode === "Lektorieren"
     ? ["Warum diese Formulierung?", "Kann das knapper werden?", "Passt der Ton?"]
-    : ["Warum wurde das geändert?", "Welche Regel gilt hier?", "Gibt es eine Alternative?"];
+    : isTranslateMode
+      ? ["Warum diese Übersetzung?", "Gibt es eine formellere Variante?", "Welche Alternative passt besser?"]
+      : ["Warum wurde das geändert?", "Welche Regel gilt hier?", "Gibt es eine Alternative?"];
 
   async function submitFollowUp(question: string) {
     const trimmed = question.trim();
@@ -228,29 +273,41 @@ export function SuggestionPanel({
         </div>
       </section>
 
-      <section className="panel resultCard" aria-label={mode === "Lektorieren" ? "Lektoratsfassung" : "Korrigierte Fassung"}>
+      <section className="panel resultCard" aria-label={resultLabel}>
         <header className="panelHeader">
           <div className="resultHeaderTop">
             <div className="panelHeading">
               <span className="panelIcon resultIcon" aria-hidden="true">
-                <ScanText size={16} />
+                {isTranslateMode ? <Languages size={16} /> : <ScanText size={16} />}
               </span>
               <div>
                 <p className="panelKicker">Ergebnis</p>
-                <h2 className="panelTitle">{mode === "Lektorieren" ? "Lektorierte Fassung" : "Korrigierte Fassung"}</h2>
+                <h2 className="panelTitle">{resultLabel}</h2>
               </div>
             </div>
             <div className="resultHeaderActions">
-              {isChecking && <Loader2 size={16} className="spin" aria-label="Prüfung läuft" />}
+              {isChecking && (
+                <Loader2
+                  size={16}
+                  className="spin"
+                  aria-label={isTranslateMode ? "Übersetzung läuft" : "Prüfung läuft"}
+                />
+              )}
               <LanguageSwitch
                 language={targetLanguage}
-                label="Sprache der korrigierten Fassung"
+                label={isTranslateMode ? "Zielsprache" : "Sprache der korrigierten Fassung"}
                 disabled={isChecking}
                 onChange={onTargetLanguageChange}
               />
             </div>
           </div>
-          {isTranslation ? (
+          {isTranslateMode ? (
+            <div className="panelToggles translationPanelToggles">
+              {onAutoTranslateChange && (
+                <Toggle label="Live übersetzen" checked={isAutoTranslate} onChange={onAutoTranslateChange} />
+              )}
+            </div>
+          ) : isTranslation ? (
             <div className="translationModeHint">Korrigierte Übersetzung ohne Änderungsmarkierungen</div>
           ) : (
             <div className="panelToggles">
@@ -259,46 +316,74 @@ export function SuggestionPanel({
             </div>
           )}
         </header>
-        {segments ? (
-          <div
-            className="diffView"
-            lang={targetLanguage === "DE" ? "de" : "en"}
-            aria-label="Text mit Änderungsmarkierungen"
-          >
-            {segments.map((segment, index) => {
-              if (segment.type === "delete" && !showChanges) return null;
-              const classNames = [
-                segment.type === "delete" ? "diffDelete" : "",
-                segment.type === "insert" ? "diffInsert" : "",
-                segment.type !== "equal" && showMarks ? "diffMarked" : "",
-              ]
-                .filter(Boolean)
-                .join(" ");
-              return (
-                <span key={index} className={classNames || undefined} style={{ animationDelay: `${index * 20}ms` }}>
-                  {segment.text}
-                </span>
-              );
-            })}
-          </div>
-        ) : (
-          <div className="previewText" lang={targetLanguage === "DE" ? "de" : "en"}>
-            {correctedText ? (
-              correctedText
-            ) : (
-              <div className="previewEmpty">
-                <strong>{mode === "Lektorieren" ? "Noch kein Lektorat" : "Noch keine Korrektur"}</strong>
-                <span>
-                  {mode === "Lektorieren"
-                    ? "Starte das Lektorat. Die stilistisch überarbeitete Fassung erscheint anschließend hier."
-                    : isTranslation
-                      ? "Prüfe deinen Text. Die korrigierte Übersetzung erscheint anschließend hier."
-                      : "Prüfe deinen Text. Die überarbeitete Fassung erscheint anschließend hier."}
-                </span>
+        <div className={`translationOutput${segments ? " translationOutputDiff" : ""}`}>
+          {segments ? (
+            <div
+              className="diffView"
+              lang={htmlLang(targetLanguage)}
+              aria-label="Text mit Änderungsmarkierungen"
+            >
+              {segments.map((segment, index) => {
+                if (segment.type === "delete" && !showChanges) return null;
+                const classNames = [
+                  segment.type === "delete" ? "diffDelete" : "",
+                  segment.type === "insert" ? "diffInsert" : "",
+                  segment.type !== "equal" && showMarks ? "diffMarked" : "",
+                ]
+                  .filter(Boolean)
+                  .join(" ");
+                return (
+                  <span key={index} className={classNames || undefined} style={{ animationDelay: `${index * 20}ms` }}>
+                    {segment.text}
+                  </span>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="previewText" lang={htmlLang(targetLanguage)}>
+              {correctedText ? (
+                correctedText
+              ) : (
+                <div className="previewEmpty">
+                  <strong>
+                    {mode === "Lektorieren"
+                      ? "Noch kein Lektorat"
+                      : isTranslateMode
+                        ? "Noch keine Übersetzung"
+                        : "Noch keine Korrektur"}
+                  </strong>
+                  <span>
+                    {mode === "Lektorieren"
+                      ? "Starte das Lektorat. Die stilistisch überarbeitete Fassung erscheint anschließend hier."
+                      : isTranslateMode
+                        ? "Gib links Text ein oder füge ihn ein. Die Übersetzung erscheint automatisch hier."
+                        : isTranslation
+                          ? "Prüfe deinen Text. Die korrigierte Übersetzung erscheint anschließend hier."
+                          : "Prüfe deinen Text. Die überarbeitete Fassung erscheint anschließend hier."}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+          {isTranslateMode && correctedText && alternatives.length > 0 && (
+            <div className="translationAlternatives" aria-label="Alternative Übersetzungen">
+              <span className="translationAlternativesLabel">Weitere Vorschläge</span>
+              <div className="translationAlternativesList">
+                {alternatives.map((alternative, index) => (
+                  <button
+                    key={`${index}-${alternative}`}
+                    type="button"
+                    className="translationAlternative"
+                    onClick={() => onSelectTranslation?.(alternative)}
+                    title="Diese Alternative übernehmen"
+                  >
+                    {alternative}
+                  </button>
+                ))}
               </div>
-            )}
-          </div>
-        )}
+            </div>
+          )}
+        </div>
         {correctedText && (
           <footer className="resultFooter">
             <div className="speechMeta">
@@ -309,13 +394,13 @@ export function SuggestionPanel({
               {speech.error && <span className="speechError" role="alert">{speech.error}</span>}
             </div>
             <div className="resultActions">
-              <div className="speechControls" role="group" aria-label="Korrigierte Fassung vorlesen">
+              <div className="speechControls" role="group" aria-label={`${resultLabel} vorlesen`}>
                 <button
                   className="speechButton"
                   type="button"
                   onClick={speech.toggle}
                   disabled={isChecking || speech.state === "loading"}
-                  aria-label={speech.state === "playing" ? "Vorlesen pausieren" : speech.state === "paused" ? "Vorlesen fortsetzen" : "Korrigierte Fassung vorlesen"}
+                  aria-label={speech.state === "playing" ? "Vorlesen pausieren" : speech.state === "paused" ? "Vorlesen fortsetzen" : `${resultLabel} vorlesen`}
                   aria-pressed={speech.state === "playing"}
                 >
                   {speech.state === "loading" ? (
@@ -338,6 +423,16 @@ export function SuggestionPanel({
                   <Square size={12} aria-hidden="true" />
                 </button>
               </div>
+              <button
+                className="copyButton"
+                type="button"
+                onClick={() => void copyTranslation()}
+                aria-label={copied ? "Kopiert" : `${resultLabel} kopieren`}
+                title="In die Zwischenablage kopieren"
+              >
+                {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
+                {copied ? "Kopiert" : "Kopieren"}
+              </button>
               <button className="darkButton" type="button" onClick={onUseCorrection}>
                 <Check size={15} />
                 Übernehmen
@@ -351,7 +446,13 @@ export function SuggestionPanel({
         className={`panel explainCard${comments.length ? " editorialCommentsCard" : ""}`}
         ref={explanationRef}
         style={explanationHeight === null ? undefined : { height: `${explanationHeight}px` }}
-        aria-label={mode === "Lektorieren" ? "Lektoratskommentare" : "Erläuterung der Korrekturen"}
+        aria-label={
+          mode === "Lektorieren"
+            ? "Lektoratskommentare"
+            : isTranslateMode
+              ? "Hinweise zur Übersetzung"
+              : "Erläuterung der Korrekturen"
+        }
       >
         <div
           className={`explainResizeHandle${isResizingExplanation ? " explainResizeHandleActive" : ""}`}
@@ -372,7 +473,13 @@ export function SuggestionPanel({
         <div className="explainBody">
           <div className="explainHeading">
             <MessageSquareText size={16} aria-hidden="true" />
-            <h2 className="panelTitle">{mode === "Lektorieren" ? "Lektoratskommentare" : "Hinweise zur Prüfung"}</h2>
+            <h2 className="panelTitle">
+              {mode === "Lektorieren"
+                ? "Lektoratskommentare"
+                : isTranslateMode
+                  ? "Übersetzungshinweise"
+                  : "Hinweise zur Prüfung"}
+            </h2>
           </div>
           <p className="explanationSummary">{explanation}</p>
           {comments.length > 0 && (
@@ -444,14 +551,28 @@ export function SuggestionPanel({
               ))}
             </div>
           ) : (
-            !followUpContext && <p className="followUpHint">Nach der Prüfung kannst du hier nachfragen.</p>
+            !followUpContext && (
+              <p className="followUpHint">
+                {isTranslateMode
+                  ? "Nach der Übersetzung kannst du hier nachfragen."
+                  : "Nach der Prüfung kannst du hier nachfragen."}
+              </p>
+            )
           )}
           <div className="followUpComposer">
             <textarea
               id="follow-up-question"
               value={followUpDraft}
               rows={2}
-              placeholder={followUpContext ? "Frage zur Prüfung stellen …" : "Zuerst prüfen, dann nachfragen"}
+              placeholder={
+                followUpContext
+                  ? isTranslateMode
+                    ? "Frage zur Übersetzung stellen …"
+                    : "Frage zur Prüfung stellen …"
+                  : isTranslateMode
+                    ? "Zuerst übersetzen, dann nachfragen"
+                    : "Zuerst prüfen, dann nachfragen"
+              }
               disabled={!followUpContext || isAskingFollowUp || isChecking}
               onChange={(event) => setFollowUpDraft(event.target.value)}
               onKeyDown={(event) => {

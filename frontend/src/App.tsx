@@ -1,18 +1,21 @@
 import { useRef, useState, useEffect } from "react";
-import { BookOpenText, CircleCheck, Loader2, SearchCheck } from "lucide-react";
+import { ArrowRightLeft, BookOpenText, CircleCheck, Languages, Loader2, SearchCheck } from "lucide-react";
 import type {
   AnalysisMode,
   CheckResponse,
   FollowUpContext,
   Language,
   LanguageDirection,
+  LanguagePair,
   TextRevision,
   WritingStyle,
 } from "./types";
-import { checkText, transcribeAudio } from "./services/api";
+import { languageName } from "./languages";
+import { checkText, transcribeAudio, translateText } from "./services/api";
 import { TextEditor } from "./components/TextEditor";
 import { Toolbar } from "./components/Toolbar";
 import { SuggestionPanel } from "./components/SuggestionPanel";
+import { LanguagePairSwitch } from "./components/LanguagePairSwitch";
 import { useModelSettings } from "./hooks/useModelSettings";
 
 const starterText =
@@ -23,11 +26,27 @@ const MIN_SPLIT = 0.48;
 const MAX_SPLIT = 0.7;
 const MIN_AUDIBLE_RMS = 0.008;
 
-const LANGUAGE_LABELS: Record<Language, string> = { DE: "Deutsch", EN: "Englisch" };
-
 function languagesFor(direction: LanguageDirection): { source: Language; target: Language } {
   const [source, target] = direction.split("-") as [Language, Language];
   return { source, target };
+}
+
+function otherLanguage(language: Language): Language {
+  return language === "DE" ? "EN" : "DE";
+}
+
+function pairFor(source: Language, target: Language): LanguagePair {
+  return `${source}-${target}` as LanguagePair;
+}
+
+function getStoredAutoTranslate(): boolean {
+  if (typeof window === "undefined") return true;
+  try {
+    const stored = localStorage.getItem("autoTranslate");
+    return stored === null ? true : stored === "true";
+  } catch {
+    return true;
+  }
 }
 
 const AUDIO_FORMATS = [
@@ -126,6 +145,8 @@ export function App() {
     stats: computeStats(starterText),
     comments: [],
   });
+  const [alternatives, setAlternatives] = useState<string[]>([]);
+  const [autoTranslate, setAutoTranslate] = useState<boolean>(getStoredAutoTranslate);
   const [undoStack, setUndoStack] = useState<string[]>([]);
   const [redoStack, setRedoStack] = useState<string[]>([]);
   const [isChecking, setIsChecking] = useState(false);
@@ -150,11 +171,21 @@ export function App() {
   const isPreparingAudioDevicesRef = useRef(false);
   const textRef = useRef(text);
   const lastCheckTriggerAt = useRef(0);
+  const translationControllerRef = useRef<AbortController | null>(null);
+  const translationSequenceRef = useRef(0);
   const { source: sourceLanguage, target: targetLanguage } = languagesFor(languageDirection);
 
   useEffect(() => {
     textRef.current = text;
   }, [text]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem("autoTranslate", String(autoTranslate));
+    } catch {
+      // The preference still applies for the current session.
+    }
+  }, [autoTranslate]);
 
   useEffect(() => {
     return () => {
@@ -246,12 +277,80 @@ export function App() {
     setText(nextText);
   }
 
-  async function runCheck(nextText = text) {
+  function cancelTranslationRequest() {
+    translationControllerRef.current?.abort();
+    translationControllerRef.current = null;
+    translationSequenceRef.current += 1;
+  }
+
+  async function runCheck(nextText = text, options: { auto?: boolean } = {}) {
+    if (mode === "Übersetzen") {
+      if (!nextText.trim()) return;
+      if (!model) {
+        if (!options.auto) {
+          setError("Füge unter Einstellungen ein Modell hinzu, um Texte zu übersetzen.");
+        }
+        return;
+      }
+      cancelTranslationRequest();
+      const controller = new AbortController();
+      translationControllerRef.current = controller;
+      const sequence = translationSequenceRef.current;
+      setIsChecking(true);
+      setError(undefined);
+      if (!options.auto) setStatusMessage("Übersetzung gestartet …");
+      try {
+        const payload = await translateText(
+          {
+            text: nextText,
+            sourceLanguage,
+            targetLanguage,
+            style,
+            model,
+          },
+          controller.signal,
+        );
+        if (sequence !== translationSequenceRef.current) return;
+        setAnalysis({
+          corrected_text: payload.translation,
+          explanation: payload.explanation || "Übersetzung abgeschlossen.",
+          stats: computeStats(nextText),
+          comments: [],
+        });
+        setAlternatives(payload.alternatives);
+        setRevision(null);
+        setFollowUpContext({
+          originalText: nextText,
+          correctedText: payload.translation,
+          explanation: payload.explanation,
+          comments: [],
+          sourceLanguage,
+          targetLanguage,
+          style,
+          model,
+          mode: "Übersetzen",
+        });
+        setFollowUpKey((key) => key + 1);
+        if (!options.auto) setStatusMessage("Übersetzung abgeschlossen.");
+      } catch (caught) {
+        if (caught instanceof DOMException && caught.name === "AbortError") return;
+        if (sequence !== translationSequenceRef.current) return;
+        setError(caught instanceof Error ? caught.message : "Unbekannter Fehler");
+      } finally {
+        if (sequence === translationSequenceRef.current) {
+          setIsChecking(false);
+          translationControllerRef.current = null;
+        }
+      }
+      return;
+    }
+
     if (isChecking) return;
     if (!model) {
       setError("Füge unter Einstellungen ein Modell hinzu, um Texte zu prüfen.");
       return;
     }
+    cancelTranslationRequest();
     setIsChecking(true);
     setError(undefined);
     setStatusMessage(mode === "Lektorieren" ? "Lektorat gestartet …" : "Prüfung gestartet …");
@@ -259,6 +358,7 @@ export function App() {
       const payload = await checkText(nextText, sourceLanguage, targetLanguage, style, model, mode);
       const comments = payload.comments ?? [];
       setAnalysis({ ...payload, comments });
+      setAlternatives([]);
       setFollowUpContext({
         originalText: nextText,
         correctedText: payload.corrected_text,
@@ -288,8 +388,33 @@ export function App() {
     const now = Date.now();
     if (now - lastCheckTriggerAt.current < 500) return;
     lastCheckTriggerAt.current = now;
-    runCheck();
+    void runCheck();
   }
+
+  useEffect(() => {
+    if (mode !== "Übersetzen" || !autoTranslate || !model) return;
+    cancelTranslationRequest();
+    setIsChecking(false);
+    if (!text.trim()) {
+      setError(undefined);
+      setAlternatives([]);
+      setRevision(null);
+      setFollowUpContext(null);
+      setAnalysis({
+        corrected_text: "",
+        explanation: "Gib links Text ein oder füge ihn ein. Die Übersetzung erscheint automatisch hier.",
+        stats: computeStats(""),
+        comments: [],
+      });
+      return;
+    }
+    if (sourceLanguage === targetLanguage) return;
+    const timer = window.setTimeout(() => {
+      void runCheck(text, { auto: true });
+    }, 650);
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [text, mode, autoTranslate, model, sourceLanguage, targetLanguage, style]);
 
   function appendTranscript(current: string, added: string): string {
     const trimmed = added.trim();
@@ -450,9 +575,13 @@ export function App() {
     }
   }
 
-  function changeMode(nextMode: AnalysisMode) {
-    if (nextMode === mode) return;
+  function resetResultFor(nextMode: AnalysisMode, nextDirection: LanguageDirection) {
+    const { source, target } = languagesFor(nextDirection);
+    cancelTranslationRequest();
+    setIsChecking(false);
     setMode(nextMode);
+    setLanguageDirection(nextDirection);
+    setAlternatives([]);
     setRevision(null);
     setStatusMessage(undefined);
     setError(undefined);
@@ -460,31 +589,92 @@ export function App() {
     setAnalysis({
       corrected_text: "",
       explanation:
-        nextMode === "Lektorieren"
-          ? "Noch kein Lektorat gestartet. Wir prüfen Ausdruck, Stil und Lesbarkeit deines Textes."
-          : "Noch keine Prüfung gestartet. Schreibe oder füge einen Text ein und klicke auf „Prüfen“.",
+        nextMode === "Übersetzen"
+          ? `Der Text wird aus dem ${languageName(source)}en ins ${languageName(target)}e übersetzt.`
+          : nextMode === "Lektorieren"
+            ? `Noch kein Lektorat gestartet. Wir prüfen Ausdruck, Stil und Lesbarkeit deines Textes.`
+            : source === target
+              ? "Noch keine Prüfung gestartet. Schreibe oder füge einen Text ein und klicke auf „Prüfen“."
+              : `Der ${languageName(source).toLowerCase()}e Ausgangstext wird geprüft und ins ${languageName(target)}e übertragen.`,
       stats: computeStats(text),
       comments: [],
     });
   }
 
+  function changeMode(nextMode: AnalysisMode) {
+    if (nextMode === mode) return;
+    const nextDirection =
+      nextMode === "Übersetzen" && sourceLanguage === targetLanguage
+        ? pairFor(sourceLanguage, otherLanguage(sourceLanguage))
+        : languageDirection;
+    resetResultFor(nextMode, nextDirection);
+  }
+
+  function selectLanguagePair(nextDirection: LanguagePair) {
+    if (nextDirection === languageDirection) {
+      const nextMode: AnalysisMode =
+        sourceLanguage === targetLanguage ? (mode === "Übersetzen" ? "Prüfen" : mode) : "Übersetzen";
+      if (nextMode === mode) return;
+      resetResultFor(nextMode, nextDirection);
+      return;
+    }
+    const { source, target } = languagesFor(nextDirection);
+    const nextMode: AnalysisMode =
+      source === target ? (mode === "Übersetzen" ? "Prüfen" : mode) : "Übersetzen";
+    resetResultFor(nextMode, nextDirection);
+  }
+
   function changeLanguageDirection(nextDirection: LanguageDirection) {
     if (nextDirection === languageDirection) return;
-    const { source, target } = languagesFor(nextDirection);
-    setLanguageDirection(nextDirection);
-    setRevision(null);
-    setFollowUpContext(null);
-    setStatusMessage(undefined);
-    setError(undefined);
-    setAnalysis({
-      corrected_text: "",
-      explanation:
-        source === target
-          ? `${LANGUAGE_LABELS[source]} ist für Ausgangstext und korrigierte Fassung ausgewählt.`
-          : `Der ${LANGUAGE_LABELS[source].toLowerCase()}e Ausgangstext wird korrigiert und ins ${LANGUAGE_LABELS[target]}e übertragen.`,
-      stats: computeStats(text),
-      comments: [],
-    });
+    resetResultFor(mode, nextDirection);
+  }
+
+  function changeSourceLanguage(nextLanguage: Language) {
+    if (mode === "Übersetzen" && nextLanguage === targetLanguage) {
+      const nextTarget = sourceLanguage === nextLanguage ? otherLanguage(nextLanguage) : sourceLanguage;
+      changeLanguageDirection(pairFor(nextLanguage, nextTarget));
+      return;
+    }
+    changeLanguageDirection(pairFor(nextLanguage, targetLanguage));
+  }
+
+  function changeTargetLanguage(nextLanguage: Language) {
+    if (nextLanguage === targetLanguage) return;
+    if (mode === "Übersetzen" && nextLanguage === sourceLanguage) {
+      changeLanguageDirection(pairFor(targetLanguage, nextLanguage));
+      return;
+    }
+    changeLanguageDirection(pairFor(sourceLanguage, nextLanguage));
+  }
+
+  function swapTranslationLanguages() {
+    if (mode !== "Übersetzen" || sourceLanguage === targetLanguage) return;
+    const previousText = text;
+    const previousTranslation = analysis.corrected_text;
+    changeLanguageDirection(pairFor(targetLanguage, sourceLanguage));
+    if (previousTranslation) {
+      commitText(previousTranslation);
+      setAnalysis({
+        corrected_text: previousText,
+        explanation: "Sprachen und Text wurden getauscht.",
+        stats: computeStats(previousTranslation),
+        comments: [],
+      });
+      if (model) {
+        setFollowUpContext({
+          originalText: previousTranslation,
+          correctedText: previousText,
+          explanation: "Sprachen und Text wurden getauscht.",
+          comments: [],
+          sourceLanguage: targetLanguage,
+          targetLanguage: sourceLanguage,
+          style,
+          model,
+          mode: "Übersetzen",
+        });
+        setFollowUpKey((key) => key + 1);
+      }
+    }
   }
 
   function undo() {
@@ -556,9 +746,27 @@ export function App() {
 
       <header className="deskHeader">
         <div className="deskTitle">
-          <h1>Textprüfung</h1>
+          <h1>{mode === "Übersetzen" ? "Übersetzer" : "Textprüfung"}</h1>
         </div>
+        <LanguagePairSwitch
+          activeDirection={languageDirection}
+          mode={mode}
+          onSelect={selectLanguagePair}
+        />
         <div className="deskActions">
+          {mode === "Übersetzen" && (
+            <button
+              type="button"
+              className="swapLanguagesButton"
+              onClick={swapTranslationLanguages}
+              title="Sprachen und Text tauschen"
+              aria-label="Sprachen und Text tauschen"
+              disabled={isChecking}
+            >
+              <ArrowRightLeft size={15} aria-hidden="true" />
+              Tauschen
+            </button>
+          )}
           <div className="modeSwitcher" role="group" aria-label="Analysemodus">
             <button
               type="button"
@@ -578,16 +786,37 @@ export function App() {
               <BookOpenText size={15} aria-hidden="true" />
               Lektorieren
             </button>
+            <button
+              type="button"
+              className={mode === "Übersetzen" ? "modeActive modeTranslate" : undefined}
+              aria-pressed={mode === "Übersetzen"}
+              onClick={() => changeMode("Übersetzen")}
+            >
+              <Languages size={15} aria-hidden="true" />
+              Übersetzen
+            </button>
           </div>
           <div className={`readinessBadge${isChecking ? " readinessChecking" : ""}`} aria-live="polite">
             {isChecking ? <Loader2 size={16} className="spin" aria-hidden="true" /> : <CircleCheck size={16} aria-hidden="true" />}
             <span>
-              <small>Prüfstatus</small>
+              <small>{mode === "Übersetzen" ? "Übersetzungsstatus" : "Prüfstatus"}</small>
               {isChecking
-                ? mode === "Lektorieren" ? "Lektorat läuft" : "Prüfung läuft"
+                ? mode === "Lektorieren"
+                  ? "Lektorat läuft"
+                  : mode === "Übersetzen"
+                    ? "Übersetzung läuft"
+                    : "Prüfung läuft"
                 : revision
-                  ? mode === "Lektorieren" ? "Text wurde lektoriert" : "Text wurde geprüft"
-                  : mode === "Lektorieren" ? "Bereit zum Lektorieren" : "Bereit zur Prüfung"}
+                  ? mode === "Lektorieren"
+                    ? "Text wurde lektoriert"
+                    : mode === "Übersetzen"
+                      ? "Text wurde übersetzt"
+                      : "Text wurde geprüft"
+                  : mode === "Lektorieren"
+                    ? "Bereit zum Lektorieren"
+                    : mode === "Übersetzen"
+                      ? "Bereit zur Übersetzung"
+                      : "Bereit zur Prüfung"}
             </span>
           </div>
         </div>
@@ -599,9 +828,7 @@ export function App() {
             text={text}
             mode={mode}
             language={sourceLanguage}
-            onLanguageChange={(nextLanguage) =>
-              changeLanguageDirection(`${nextLanguage}-${targetLanguage}` as LanguageDirection)
-            }
+            onLanguageChange={changeSourceLanguage}
             onTextChange={commitText}
             onCheck={triggerCheckFromButton}
           />
@@ -626,15 +853,19 @@ export function App() {
             comments={analysis.comments}
             mode={mode}
             targetLanguage={targetLanguage}
-            isTranslation={sourceLanguage !== targetLanguage}
+            alternatives={alternatives}
+            isTranslation={mode === "Übersetzen" || sourceLanguage !== targetLanguage}
             isChecking={isChecking}
+            isAutoTranslate={autoTranslate}
             revision={revision}
             stats={computeStats(text)}
             followUpContext={followUpContext}
             followUpKey={followUpKey}
             onUseCorrection={() => commitText(analysis.corrected_text)}
-            onTargetLanguageChange={(nextLanguage) =>
-              changeLanguageDirection(`${sourceLanguage}-${nextLanguage}` as LanguageDirection)
+            onTargetLanguageChange={changeTargetLanguage}
+            onAutoTranslateChange={setAutoTranslate}
+            onSelectTranslation={(translation) =>
+              setAnalysis((current) => ({ ...current, corrected_text: translation }))
             }
           />
         </div>

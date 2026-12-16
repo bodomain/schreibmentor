@@ -1,11 +1,11 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.routers import correction, speech, text_analysis, transcribe
+from app.routers import correction, speech, text_analysis, transcribe, translation
 
 app = FastAPI(
     title="Schreibmentor",
-    description="KI-gestuetzte Analyse und Korrektur deutscher und englischer Texte.",
+    description="KI-gestuetzte Analyse, Korrektur und Uebersetzung von Texten.",
     version="0.1.0",
 )
 
@@ -22,6 +22,7 @@ app.include_router(text_analysis.router, prefix="/api", tags=["analysis"])
 app.include_router(correction.router, prefix="/api", tags=["correction"])
 app.include_router(transcribe.router, prefix="/api", tags=["transcribe"])
 app.include_router(speech.router, prefix="/api", tags=["speech"])
+app.include_router(translation.router, prefix="/api", tags=["translation"])
 
 
 @app.get("/health")

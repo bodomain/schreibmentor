@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { BookOpenText, CircleHelp, Download, Loader2, Mic, Moon, Redo2, SearchCheck, Settings, Square, Sun, Undo2, X } from "lucide-react";
+import { BookOpenText, CircleHelp, Download, Languages, Loader2, Mic, Moon, Redo2, SearchCheck, Settings, Square, Sun, Undo2, X } from "lucide-react";
 import type { AnalysisMode, ModelOption, OpenCodeModel, WritingStyle } from "../types";
 import { ModelSettings } from "./ModelSettings";
 
@@ -120,7 +120,7 @@ export function Toolbar({
           </span>
           <div>
             <strong>Schreibmentor</strong>
-            <p>{"Prüfen & Lektorieren"}</p>
+            <p>{"Prüfen, Lektorieren & Übersetzen"}</p>
           </div>
         </div>
 
@@ -207,12 +207,22 @@ export function Toolbar({
               <Loader2 size={16} className="spin" />
             ) : mode === "Lektorieren" ? (
               <BookOpenText size={16} />
+            ) : mode === "Übersetzen" ? (
+              <Languages size={16} />
             ) : (
               <SearchCheck size={16} />
             )}
             {isChecking
-              ? mode === "Lektorieren" ? "Text wird lektoriert …" : "Text wird geprüft …"
-              : mode === "Lektorieren" ? "Text lektorieren" : "Text prüfen"}
+              ? mode === "Lektorieren"
+                ? "Text wird lektoriert …"
+                : mode === "Übersetzen"
+                  ? "Text wird übersetzt …"
+                  : "Text wird geprüft …"
+              : mode === "Lektorieren"
+                ? "Text lektorieren"
+                : mode === "Übersetzen"
+                  ? "Text übersetzen"
+                  : "Text prüfen"}
           </button>
         </div>
 
@@ -287,7 +297,7 @@ export function Toolbar({
                 <div className="shortcutsList">
                   <div className="shortcutRow">
                     <kbd>{isMac ? "⌘" : "Strg"} + <kbd>↵</kbd></kbd>
-                    <span>Text prüfen / lektorieren</span>
+                    <span>Text prüfen / lektorieren / übersetzen</span>
                   </div>
                   <div className="shortcutRow">
                     <kbd>{isMac ? "⌘" : "Strg"} + <kbd>Z</kbd></kbd>

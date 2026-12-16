@@ -18,10 +18,38 @@ class SpeechError(RuntimeError):
         self.status_code = status_code
 
 
+SPEECH_LANGUAGE_NAMES = {
+    "DE": "Deutsch",
+    "EN": "English",
+    "FR": "French",
+    "ES": "Spanish",
+    "IT": "Italian",
+    "PT": "Portuguese",
+    "NL": "Dutch",
+    "PL": "Polish",
+    "RU": "Russian",
+    "UK": "Ukrainian",
+    "TR": "Turkish",
+    "SV": "Swedish",
+    "DA": "Danish",
+    "NO": "Norwegian",
+    "FI": "Finnish",
+    "CS": "Czech",
+    "RO": "Romanian",
+    "HU": "Hungarian",
+    "EL": "Greek",
+    "JA": "Japanese",
+    "ZH": "Chinese",
+    "KO": "Korean",
+    "AR": "Arabic",
+}
+
+
 def speech_instructions(language: str) -> str:
-    if language == "EN":
-        return "Read the text in clear, natural English at a calm, neutral pace."
-    return "Lies den Text in klarem, natürlichem Deutsch in ruhigem, neutralem Tempo vor."
+    if language == "DE":
+        return "Lies den Text in klarem, natürlichem Deutsch in ruhigem, neutralem Tempo vor."
+    name = SPEECH_LANGUAGE_NAMES.get(language, language)
+    return f"Read the text in clear, natural {name} at a calm, neutral pace."
 
 
 def _timeout_seconds() -> float:

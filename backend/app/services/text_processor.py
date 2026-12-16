@@ -119,8 +119,15 @@ def make_issue(
 
 def analyze_text(text: str, language: Language, style: WritingStyle) -> list[Issue]:
     issues: list[Issue] = []
-    replacements = ENGLISH_REPLACEMENTS if language == Language.en else GERMAN_REPLACEMENTS
-    filler_words = ENGLISH_FILLER_WORDS if language == Language.en else GERMAN_FILLER_WORDS
+    if language == Language.en:
+        replacements = ENGLISH_REPLACEMENTS
+        filler_words = ENGLISH_FILLER_WORDS
+    elif language == Language.de:
+        replacements = GERMAN_REPLACEMENTS
+        filler_words = GERMAN_FILLER_WORDS
+    else:
+        replacements = {}
+        filler_words = set()
 
     for wrong, right in replacements.items():
         for match in re.finditer(re.escape(wrong), text, flags=re.IGNORECASE):
@@ -213,20 +220,21 @@ def analyze_text(text: str, language: Language, style: WritingStyle) -> list[Iss
             )
         )
 
-    for match in re.finditer(r"\b(" + "|".join(map(re.escape, filler_words)) + r")\b", text, re.IGNORECASE):
-        issues.append(
-            make_issue(
-                text,
-                match.start(),
-                match.end(),
-                "Stil",
-                "Vorschlag",
-                "Fuellwort pruefen",
-                f"'{match.group(0)}' kann den Satz abschwaechen.",
-                [""],
-                "Knappe Formulierungen lesen sich meist praeziser.",
+    if filler_words:
+        for match in re.finditer(r"\b(" + "|".join(map(re.escape, filler_words)) + r")\b", text, re.IGNORECASE):
+            issues.append(
+                make_issue(
+                    text,
+                    match.start(),
+                    match.end(),
+                    "Stil",
+                    "Vorschlag",
+                    "Fuellwort pruefen",
+                    f"'{match.group(0)}' kann den Satz abschwaechen.",
+                    [""],
+                    "Knappe Formulierungen lesen sich meist praeziser.",
+                )
             )
-        )
 
     for sentence_start, sentence in _sentences(text):
         words = re.findall(r"\w+", sentence)
@@ -302,10 +310,14 @@ def editorial_review(
     revised = text
     comments: list[EditorialComment] = []
 
-    intensifier_pattern = r"\bvery\s+very\b" if language == Language.en else r"\bsehr\s+sehr\b"
+    intensifier_pattern = (
+        r"\bvery\s+very\b" if language == Language.en
+        else r"\bsehr\s+sehr\b" if language == Language.de
+        else None
+    )
     intensifier_replacement = "especially" if language == Language.en else "besonders"
-    repeated_intensifier = re.compile(intensifier_pattern, flags=re.IGNORECASE)
-    if match := repeated_intensifier.search(revised):
+    repeated_intensifier = re.compile(intensifier_pattern, flags=re.IGNORECASE) if intensifier_pattern else None
+    if repeated_intensifier and (match := repeated_intensifier.search(revised)):
         replacement = _match_case(match.group(0), intensifier_replacement)
         comments.append(
             EditorialComment(
@@ -320,11 +332,12 @@ def editorial_review(
         if language == Language.en:
             revised = re.sub(r"\ba\s+especially\b", "an especially", revised, flags=re.IGNORECASE)
 
-    removable_fillers = (
-        ("actually", "basically", "somewhat")
-        if language == Language.en
-        else ("eigentlich", "quasi", "sozusagen")
-    )
+    if language == Language.en:
+        removable_fillers = ("actually", "basically", "somewhat")
+    elif language == Language.de:
+        removable_fillers = ("eigentlich", "quasi", "sozusagen")
+    else:
+        removable_fillers = ()
     for filler in removable_fillers:
         pattern = re.compile(rf"\b{re.escape(filler)}\b\s*", flags=re.IGNORECASE)
         if match := pattern.search(revised):
@@ -416,10 +429,10 @@ def _shorten_sentence(sentence: str, style: WritingStyle, language: Language) ->
     parts = re.split(r",\s+|;\s+", clean, maxsplit=1)
     if len(parts) > 1:
         return f"{parts[0].strip()}. {parts[1].strip()}"
-    if language == Language.en:
-        prefix = "More precisely: " if style != WritingStyle.academic else "In concise terms: "
-    else:
+    if language == Language.de:
         prefix = "Praeziser: " if style != WritingStyle.academic else "Kuerzer formuliert: "
+    else:
+        prefix = "More precisely: " if style != WritingStyle.academic else "In concise terms: "
     return prefix + clean
 
 

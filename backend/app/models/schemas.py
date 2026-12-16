@@ -7,6 +7,27 @@ from pydantic import BaseModel, Field, StringConstraints
 class Language(str, Enum):
     de = "DE"
     en = "EN"
+    fr = "FR"
+    es = "ES"
+    it = "IT"
+    pt = "PT"
+    nl = "NL"
+    pl = "PL"
+    ru = "RU"
+    uk = "UK"
+    tr = "TR"
+    sv = "SV"
+    da = "DA"
+    no = "NO"
+    fi = "FI"
+    cs = "CS"
+    ro = "RO"
+    hu = "HU"
+    el = "EL"
+    ja = "JA"
+    zh = "ZH"
+    ko = "KO"
+    ar = "AR"
 
 
 class WritingStyle(str, Enum):
@@ -19,6 +40,7 @@ class WritingStyle(str, Enum):
 class AnalysisMode(str, Enum):
     check = "Prüfen"
     edit = "Lektorieren"
+    translate = "Übersetzen"
 
 
 OpenCodeModel = Annotated[str, StringConstraints(
@@ -124,3 +146,19 @@ class FollowUpRequest(BaseModel):
 
 class FollowUpResponse(BaseModel):
     answer: str
+
+
+class TranslateRequest(BaseModel):
+    text: str = Field(..., min_length=1, max_length=50_000)
+    source_language: Language | Literal["AUTO"] = "AUTO"
+    target_language: Language = Language.en
+    style: WritingStyle = WritingStyle.neutral
+    model: OpenCodeModel = "openai/gpt-6-luna"
+    alternatives: bool = True
+
+
+class TranslateResponse(BaseModel):
+    translation: str
+    detected_source_language: Language | None = None
+    alternatives: list[str] = Field(default_factory=list)
+    explanation: str

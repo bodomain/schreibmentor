@@ -5,6 +5,8 @@ import type {
   FollowUpTurn,
   Language,
   OpenCodeModel,
+  TranslationResponse,
+  TranslationSource,
   WritingStyle,
 } from "../types";
 
@@ -36,6 +38,55 @@ export async function checkText(
   }
 
   return response.json();
+}
+
+async function readErrorMessage(response: Response, fallback: string): Promise<string> {
+  try {
+    const payload = (await response.json()) as { detail?: unknown };
+    if (typeof payload.detail === "string" && payload.detail.trim()) {
+      return payload.detail;
+    }
+  } catch {
+    // Keep the fallback when a proxy returns a non-JSON error page.
+  }
+  return fallback;
+}
+
+export async function translateText(
+  input: {
+    text: string;
+    sourceLanguage: TranslationSource;
+    targetLanguage: Language;
+    style: WritingStyle;
+    model: OpenCodeModel;
+  },
+  signal?: AbortSignal,
+): Promise<TranslationResponse> {
+  const response = await fetch(`${API_BASE}/api/translate`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      text: input.text,
+      source_language: input.sourceLanguage,
+      target_language: input.targetLanguage,
+      style: input.style,
+      model: input.model,
+      alternatives: true,
+    }),
+    signal,
+  });
+
+  if (!response.ok) {
+    throw new Error(await readErrorMessage(response, "Übersetzung fehlgeschlagen"));
+  }
+
+  const payload = (await response.json()) as Partial<TranslationResponse>;
+  return {
+    translation: payload.translation ?? "",
+    detected_source_language: payload.detected_source_language ?? null,
+    alternatives: Array.isArray(payload.alternatives) ? payload.alternatives : [],
+    explanation: payload.explanation ?? "",
+  };
 }
 
 export async function askFollowUp(input: {

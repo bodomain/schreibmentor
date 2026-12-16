@@ -1,3 +1,5 @@
+import { ChevronDown } from "lucide-react";
+import { LANGUAGES } from "../languages";
 import type { Language } from "../types";
 
 interface LanguageSwitchProps {
@@ -7,31 +9,29 @@ interface LanguageSwitchProps {
   onChange: (language: Language) => void;
 }
 
-const LANGUAGES: Array<{ code: Language; name: string }> = [
-  { code: "DE", name: "Deutsch" },
-  { code: "EN", name: "Englisch" },
-];
-
-export function LanguageSwitch({ language, label, disabled = false, onChange }: LanguageSwitchProps) {
+export function LanguageSwitch({
+  language,
+  label,
+  disabled = false,
+  onChange,
+}: LanguageSwitchProps) {
   return (
-    <div className="languageSwitch" role="group" aria-label={label}>
-      {LANGUAGES.map(({ code, name }) => {
-        const isActive = language === code;
-        return (
-          <button
-            key={code}
-            type="button"
-            className={`languageButton${isActive ? " languageButtonActive" : ""}`}
-            onClick={() => onChange(code)}
-            disabled={disabled}
-            aria-pressed={isActive}
-            title={`${name} auswählen`}
-          >
-            <strong>{code}</strong>
-            <span>{name}</span>
-          </button>
-        );
-      })}
+    <div className="languageSwitch">
+      <select
+        className="languageSelect"
+        aria-label={label}
+        title={label}
+        value={language}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value as Language)}
+      >
+        {LANGUAGES.map(({ code, name }) => (
+          <option key={code} value={code}>
+            {name}
+          </option>
+        ))}
+      </select>
+      <ChevronDown size={13} className="languageSwitchChevron" aria-hidden="true" />
     </div>
   );
 }

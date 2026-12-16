@@ -8,8 +8,14 @@ from typing import Any
 import httpx
 from dotenv import load_dotenv
 
-from app.models.schemas import EditorialComment, Issue
-from app.prompts.analysis import ANALYSIS_PROMPT, editorial_prompt, followup_context, orthography_prompt
+from app.models.schemas import EditorialComment, Issue, Language
+from app.prompts.analysis import (
+    ANALYSIS_PROMPT,
+    editorial_prompt,
+    followup_context,
+    orthography_prompt,
+    translation_prompt,
+)
 from app.services.text_processor import make_issue
 
 
@@ -266,6 +272,60 @@ class OpenCodeClient:
             response.raise_for_status()
             return normalize_editorial_response(response.json(), text)
 
+    async def translate(
+        self,
+        text: str,
+        *,
+        source_language: str,
+        target_language: str,
+        style: str = "Neutral",
+        alternatives: bool = True,
+        model: str | None = None,
+        timeout_seconds: float | None = None,
+    ) -> tuple[str, list[str], str | None, str]:
+        if not self._is_configured(model):
+            raise RuntimeError("Kein Sprachmodell für die Übersetzung konfiguriert.")
+
+        prompt = translation_prompt(
+            text=text,
+            source_language=source_language,
+            target_language=target_language,
+            style=style,
+            alternatives=alternatives,
+        )
+        timeout = timeout_seconds if timeout_seconds is not None else self.timeout
+        url, key, bare_model = self._resolve_endpoint(model)
+        token_limit = max(1800, min(8000, int(len(text) * 2.2) + 800))
+        async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=5)) as client:
+            response = await self._post(
+                client,
+                url,
+                headers=self._headers(key, url),
+                json={
+                    "model": bare_model,
+                    "messages": [
+                        {
+                            "role": "system",
+                            "content": (
+                                f"Du bist ein professioneller Übersetzer von {source_language} nach {target_language}. "
+                                "Übersetze vollständig, präzise und natürlich. Behalte Formatierung und Struktur bei. "
+                                "Antworte ausschließlich mit validem JSON im vorgegebenen Format."
+                            ),
+                        },
+                        {"role": "user", "content": prompt},
+                    ],
+                    **completion_parameters(model or self.model, token_limit, temperature_for_translation_model(bare_model)),
+                    "response_format": {"type": "json_object"},
+                },
+            )
+            response.raise_for_status()
+            return normalize_translation_response(
+                response.json(),
+                fallback_text=text,
+                source_language=source_language,
+                target_language=target_language,
+            )
+
     async def answer_followup(
         self,
         *,
@@ -299,7 +359,7 @@ class OpenCodeClient:
             {
                 "role": "system",
                 "content": (
-                    "Du bist der Schreibassistent, der diesen Text gerade geprüft hat. "
+                    "Du bist der Schreibassistent, der diesen Text gerade geprüft, lektoriert oder übersetzt hat. "
                     "Beantworte Rückfragen knapp, konkret und auf Deutsch. "
                     "Nenne die relevante Stelle und die Regel oder den stilistischen Grund. "
                     "Erfinde keine Fakten und keine Korrekturen, die nicht aus dem Text folgen. "
@@ -388,6 +448,12 @@ def temperature_for_editorial_model(model: str) -> float:
     return 0.25
 
 
+def temperature_for_translation_model(model: str) -> float:
+    if model.startswith("kimi-"):
+        return 1
+    return 0.2
+
+
 def normalize_issues(payload: dict[str, Any] | list[Any], text: str) -> list[Issue]:
     content = _extract_content(payload)
     parsed = _loads_json(content) if isinstance(content, str) else payload
@@ -461,6 +527,130 @@ def normalize_editorial_response(
             )
         )
     return corrected, explanation, comments
+
+
+LANGUAGE_ALIASES = {
+    "de": "DE", "deu": "DE", "german": "DE", "deutsch": "DE",
+    "en": "EN", "eng": "EN", "english": "EN", "englisch": "EN",
+    "fr": "FR", "fra": "FR", "french": "FR", "französisch": "FR",
+    "es": "ES", "spa": "ES", "spanish": "ES", "spanisch": "ES",
+    "it": "IT", "ita": "IT", "italian": "IT", "italienisch": "IT",
+    "pt": "PT", "por": "PT", "portuguese": "PT", "portugiesisch": "PT",
+    "nl": "NL", "nld": "NL", "dutch": "NL", "niederländisch": "NL",
+    "pl": "PL", "pol": "PL", "polish": "PL", "polnisch": "PL",
+    "ru": "RU", "rus": "RU", "russian": "RU", "russisch": "RU",
+    "uk": "UK", "ukr": "UK", "ukrainian": "UK", "ukrainisch": "UK",
+    "tr": "TR", "tur": "TR", "turkish": "TR", "türkisch": "TR",
+    "sv": "SV", "swe": "SV", "swedish": "SV", "schwedisch": "SV",
+    "da": "DA", "dan": "DA", "danish": "DA", "dänisch": "DA",
+    "no": "NO", "nor": "NO", "norwegian": "NO", "norwegisch": "NO",
+    "fi": "FI", "fin": "FI", "finnish": "FI", "finnisch": "FI",
+    "cs": "CS", "ces": "CS", "czech": "CS", "tschechisch": "CS",
+    "ro": "RO", "ron": "RO", "romanian": "RO", "rumänisch": "RO",
+    "hu": "HU", "hun": "HU", "hungarian": "HU", "ungarisch": "HU",
+    "el": "EL", "ell": "EL", "greek": "EL", "griechisch": "EL",
+    "ja": "JA", "jpn": "JA", "japanese": "JA", "japanisch": "JA",
+    "zh": "ZH", "zho": "ZH", "chinese": "ZH", "chinesisch": "ZH",
+    "ko": "KO", "kor": "KO", "korean": "KO", "koreanisch": "KO",
+    "ar": "AR", "ara": "AR", "arabic": "AR", "arabisch": "AR",
+}
+
+
+def normalize_language_code(value: Any) -> str | None:
+    if value is None:
+        return None
+    normalized = str(value).strip().lower().replace("_", "-")
+    if not normalized:
+        return None
+    if normalized in LANGUAGE_ALIASES:
+        return LANGUAGE_ALIASES[normalized]
+    base = normalized.split("-", 1)[0]
+    if base in LANGUAGE_ALIASES:
+        return LANGUAGE_ALIASES[base]
+    for language in Language:
+        if language.value.lower() == normalized:
+            return language.value
+    return None
+
+
+def normalize_translation_response(
+    payload: dict[str, Any] | list[Any],
+    *,
+    fallback_text: str,
+    source_language: str,
+    target_language: str,
+) -> tuple[str, list[str], str | None, str]:
+    content = _extract_content(payload)
+    detected_source = None if source_language == "AUTO" else normalize_language_code(source_language)
+    if source_language == "AUTO":
+        detected_source = None
+
+    parsed: Any = content
+    if isinstance(content, str):
+        parsed = _loads_json(content)
+        if not isinstance(parsed, dict) or not parsed:
+            stripped = content.strip()
+            if stripped and not stripped.startswith(("{", "[")):
+                return stripped, [], detected_source, "Übersetzung abgeschlossen."
+            parsed = {}
+
+    if not isinstance(parsed, dict):
+        return fallback_text, [], detected_source, "Die Übersetzungsantwort konnte nicht strukturiert ausgewertet werden."
+
+    translation = (
+        parsed.get("translation")
+        or parsed.get("translated_text")
+        or parsed.get("translatedText")
+        or parsed.get("übersetzung")
+        or parsed.get("Übersetzung")
+        or parsed.get("text")
+    )
+    if not isinstance(translation, str) or not translation.strip():
+        translation = fallback_text
+    translation = translation.strip()
+
+    raw_alternatives = (
+        parsed.get("alternatives")
+        or parsed.get("alternative_translations")
+        or parsed.get("Alternativen")
+        or []
+    )
+    if isinstance(raw_alternatives, str):
+        raw_alternatives = [raw_alternatives]
+    alternatives: list[str] = []
+    if isinstance(raw_alternatives, list):
+        for item in raw_alternatives:
+            if not isinstance(item, str):
+                continue
+            candidate = item.strip()
+            if not candidate or candidate == translation or candidate in alternatives:
+                continue
+            alternatives.append(candidate)
+            if len(alternatives) >= 2:
+                break
+
+    if source_language == "AUTO":
+        detected_source = normalize_language_code(
+            parsed.get("detected_source_language")
+            or parsed.get("detected_language")
+            or parsed.get("source_language")
+            or parsed.get("erkannte_sprache")
+        )
+        if detected_source is None:
+            try:
+                from app.services.language_utils import detect_language
+
+                detected_source = detect_language(fallback_text)
+            except Exception:
+                detected_source = None
+
+    explanation = (
+        parsed.get("explanation")
+        or parsed.get("Erklärung")
+        or parsed.get("Erlaeuterung")
+        or "Übersetzung abgeschlossen."
+    )
+    return translation, alternatives, detected_source, str(explanation).strip() or "Übersetzung abgeschlossen."
 
 
 def extract_message_text(payload: dict[str, Any] | list[Any]) -> str:

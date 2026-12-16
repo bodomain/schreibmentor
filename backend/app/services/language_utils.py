@@ -1,74 +1,85 @@
 import logging
-from typing import Literal
 
 from langdetect import detect, DetectorFactory
 from langdetect.lang_detect_exception import LangDetectException
 
-from app.services.opencode_client import OpenCodeClient, completion_parameters, extract_message_text
+from app.models.schemas import Language
+from app.services.opencode_client import OpenCodeClient
 
 DetectorFactory.seed = 0
 
 logger = logging.getLogger("duden_mentor.language_utils")
 
-Language = Literal["DE", "EN"]
+LANGDETECT_TO_LANGUAGE = {
+    "de": "DE",
+    "en": "EN",
+    "fr": "FR",
+    "es": "ES",
+    "it": "IT",
+    "pt": "PT",
+    "nl": "NL",
+    "pl": "PL",
+    "ru": "RU",
+    "uk": "UK",
+    "tr": "TR",
+    "sv": "SV",
+    "da": "DA",
+    "no": "NO",
+    "fi": "FI",
+    "cs": "CS",
+    "ro": "RO",
+    "hu": "HU",
+    "el": "EL",
+    "ja": "JA",
+    "zh-cn": "ZH",
+    "zh-tw": "ZH",
+    "ko": "KO",
+    "ar": "AR",
+}
 
 
 def detect_language(text: str) -> Language | None:
-    """Detect if text is German or English. Returns None if uncertain or other language."""
-    if not text or len(text.strip()) < 10:
+    """Detect the source language of a text. Returns None if uncertain."""
+    if not text or len(text.strip()) < 4:
         return None
     try:
-        lang = detect(text)
-        if lang == "de":
-            return "DE"
-        if lang == "en":
-            return "EN"
+        code = detect(text)
     except LangDetectException:
-        pass
-    return None
+        return None
+    mapped = LANGDETECT_TO_LANGUAGE.get(code.lower())
+    if not mapped:
+        return None
+    try:
+        return Language(mapped)
+    except ValueError:
+        return None
 
 
 async def translate_text(
     client: OpenCodeClient,
     text: str,
-    target_language: Language,
+    target_language: Language | str,
+    source_language: Language | str = "AUTO",
+    style: str = "Neutral",
     model: str | None = None,
     timeout_seconds: float | None = None,
 ) -> str:
-    """Translate text to target language using the LLM."""
+    """Translate text via the configured LLM, returning the original as a safe fallback."""
     if not client._is_configured(model):
         return text
 
-    prompt = f"Übersetze den folgenden Text ins {'Deutsche' if target_language == 'DE' else 'Englische'}. Bewahre den ursprünglichen Tonfall und die Bedeutung:\n\n{text}"
-
-    timeout = timeout_seconds if timeout_seconds is not None else client.timeout
-    url, key, bare_model = client._resolve_endpoint(model)
+    source_value = source_language.value if isinstance(source_language, Language) else source_language
+    target_value = target_language.value if isinstance(target_language, Language) else target_language
     try:
-        import httpx
-        async with httpx.AsyncClient(timeout=httpx.Timeout(timeout, connect=5)) as http_client:
-            response = await client._post(
-                http_client,
-                url,
-                headers=client._headers(key, url),
-                json={
-                    "model": bare_model,
-                    "messages": [
-                        {
-                            "role": "system",
-                            "content": (
-                                f"Du bist ein professioneller Übersetzer für {'deutsche' if target_language == 'DE' else 'englische'} Texte. "
-                                "Übersetze präzise und natürlich. Antworte nur mit dem übersetzten Text, ohne Erklärungen."
-                            ),
-                        },
-                        {"role": "user", "content": prompt},
-                    ],
-                    **completion_parameters(model or client.model, 2000, 0.1),
-                },
-            )
-            response.raise_for_status()
-            data = response.json()
-            content = extract_message_text(data)
-            return content.strip() if content else text
-    except Exception as e:
-        logger.warning("Translation failed: %s", e)
+        translation, _, _, _ = await client.translate(
+            text=text,
+            source_language=source_value,
+            target_language=target_value,
+            style=style,
+            model=model,
+            timeout_seconds=timeout_seconds,
+        )
+        return translation
+    except Exception as error:
+        logger.warning("Translation failed: %s", error)
         return text

@@ -1,4 +1,5 @@
 import type { AnalysisMode, Language } from "../types";
+import { htmlLang } from "../languages";
 import { LanguageSwitch } from "./LanguageSwitch";
 
 interface TextEditorProps {
@@ -10,10 +11,18 @@ interface TextEditorProps {
   onCheck: () => void;
 }
 
-export function TextEditor({ text, mode, language, onLanguageChange, onTextChange, onCheck }: TextEditorProps) {
+export function TextEditor({
+  text,
+  mode,
+  language,
+  onLanguageChange,
+  onTextChange,
+  onCheck,
+}: TextEditorProps) {
   const words = text.trim() ? text.trim().split(/\s+/).length : 0;
   const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform);
   const checkHint = isMac ? "⌘ + ↵" : "Strg + ↵";
+  const isTranslationMode = mode === "Übersetzen";
 
   return (
     <section className="panel editorCard" aria-label="Texteditor">
@@ -26,7 +35,7 @@ export function TextEditor({ text, mode, language, onLanguageChange, onTextChang
         </div>
         <LanguageSwitch
           language={language}
-          label="Sprache des Ausgangstextes"
+          label={isTranslationMode ? "Ausgangssprache" : "Sprache des Ausgangstextes"}
           onChange={onLanguageChange}
         />
       </header>
@@ -41,11 +50,13 @@ export function TextEditor({ text, mode, language, onLanguageChange, onTextChang
             onCheck();
           }
         }}
-        lang={language === "DE" ? "de" : "en"}
+        lang={htmlLang(language)}
         placeholder={
-          language === "DE"
-            ? "Füge hier deinen deutschen Ausgangstext ein …"
-            : "Paste your English source text here …"
+          isTranslationMode
+            ? "Text eingeben oder einfügen – die Übersetzung erscheint automatisch …"
+            : language === "DE"
+              ? "Füge hier deinen deutschen Ausgangstext ein …"
+              : "Paste your English source text here …"
         }
       />
       <footer className="editorFooter">
@@ -53,7 +64,8 @@ export function TextEditor({ text, mode, language, onLanguageChange, onTextChang
         <span className="editorFooterDot" aria-hidden="true">/</span>
         <span><strong>{text.length.toLocaleString("de-DE")}</strong> Zeichen</span>
         <span className="editorFooterHint">
-          {checkHint} zum {mode === "Lektorieren" ? "Lektorieren" : "Prüfen"}
+          {checkHint} zum{" "}
+          {mode === "Lektorieren" ? "Lektorieren" : mode === "Übersetzen" ? "Übersetzen" : "Prüfen"}
         </span>
       </footer>
     </section>

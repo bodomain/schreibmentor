@@ -8,6 +8,8 @@ Ein Duden-Mentor inspirierter Schreibassistent fuer deutsche und englische Texte
 - Rueckfragen zu den Hinweisen einer Pruefung oder eines Lektorats
 - Eigener Lektoratsmodus fuer Ausdruck, Stil und Lesbarkeit mit begruendeten Kommentaren und Formulierungsvorschlaegen
 - Sprachprüfung und Lektorat für deutsche und englische Texte
+- DeepL-ähnlicher Übersetzungsmodus nur Deutsch ↔ Englisch mit Schnellwahl DE-DE, EN-EN, DE-EN und EN-DE, Sprachtausch und Live-Übersetzung beim Tippen
+- Alternative Übersetzungsvorschläge, Kopieren in die Zwischenablage und Vorlesen der Übersetzung
 - Korrekturstile Neutral, Formell, Locker und Akademisch
 - Live-Vorschau mit farbigen Hervorhebungen
 - Detailpanel mit Accept/Reject fuer einzelne Vorschlaege
@@ -72,6 +74,7 @@ OPENCODE_API_URL=https://opencode.ai/inference/go/openai/v1/chat/completions
 OPENCODE_ZEN_API_URL=https://opencode.ai/inference/openai/v1/chat/completions
 OPENCODE_MODEL=qwen3.7-plus
 OPENCODE_CHECK_TIMEOUT_SECONDS=60
+OPENCODE_TRANSLATE_TIMEOUT_SECONDS=60
 OPENCODE_ENABLE_CHECK_LLM=true
 OPENCODE_SESSION_ID=
 OPENCODE_USER_AGENT=schreibmentor/0.1
@@ -105,6 +108,7 @@ npm run build
 
 - `POST /api/check`
 - `POST /api/followup` mit Frage, Prüfungskontext und bisherigem Verlauf; liefert `{ "answer": "..." }`
+- `POST /api/translate` mit `text`, `source_language` (`DE`, `EN` oder `AUTO`), `target_language` (`DE` oder `EN`), `style`, `model` und optional `alternatives`; liefert `{ "translation": "...", "detected_source_language": "...", "alternatives": [...], "explanation": "..." }`
 - `POST /api/correct`
 - `POST /api/rephrase`
 - `POST /api/transcribe`
