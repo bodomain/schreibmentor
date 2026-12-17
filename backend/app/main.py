@@ -1,7 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.routers import correction, speech, text_analysis, transcribe, translation
+from app.routers import database, correction, speech, text_analysis, transcribe, translation
 
 app = FastAPI(
     title="Schreibmentor",
@@ -18,6 +18,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
+app.include_router(database.router, prefix="/api", tags=["database"])
 app.include_router(text_analysis.router, prefix="/api", tags=["analysis"])
 app.include_router(correction.router, prefix="/api", tags=["correction"])
 app.include_router(transcribe.router, prefix="/api", tags=["transcribe"])

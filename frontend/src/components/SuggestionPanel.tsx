@@ -58,6 +58,7 @@ interface SuggestionPanelProps {
   onUseCorrection: () => void;
   onTargetLanguageChange: (language: Language) => void;
   onAutoTranslateChange?: (enabled: boolean) => void;
+  bookmarks?: React.ReactNode;
   onSelectTranslation?: (text: string) => void;
 }
 
@@ -79,6 +80,7 @@ export function SuggestionPanel({
   onTargetLanguageChange,
   onAutoTranslateChange,
   onSelectTranslation,
+  bookmarks,
 }: SuggestionPanelProps) {
   const isTranslateMode = mode === "Übersetzen";
   const resultLabel =
@@ -136,7 +138,7 @@ export function SuggestionPanel({
       document.body.appendChild(helper);
       helper.select();
       try {
-        document.execCommand("copy");
+        if (!document.execCommand("copy")) return;
       } finally {
         document.body.removeChild(helper);
       }
@@ -365,6 +367,7 @@ export function SuggestionPanel({
               )}
             </div>
           )}
+          {isTranslateMode && bookmarks}
           {isTranslateMode && correctedText && alternatives.length > 0 && (
             <div className="translationAlternatives" aria-label="Alternative Übersetzungen">
               <span className="translationAlternativesLabel">Weitere Vorschläge</span>
@@ -375,7 +378,7 @@ export function SuggestionPanel({
                     type="button"
                     className="translationAlternative"
                     onClick={() => onSelectTranslation?.(alternative)}
-                    title="Diese Alternative übernehmen"
+                    title="Diese Alternative auswählen"
                   >
                     {alternative}
                   </button>
@@ -433,7 +436,7 @@ export function SuggestionPanel({
                 {copied ? <Check size={14} aria-hidden="true" /> : <Copy size={14} aria-hidden="true" />}
                 {copied ? "Kopiert" : "Kopieren"}
               </button>
-              <button className="darkButton" type="button" onClick={onUseCorrection}>
+              <button className="darkButton" type="button" disabled={isChecking} onClick={onUseCorrection}>
                 <Check size={15} />
                 Übernehmen
               </button>

@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { BookOpenText, CircleHelp, Download, Languages, Loader2, Mic, Moon, Redo2, SearchCheck, Settings, Square, Sun, Undo2, X } from "lucide-react";
+import { Database, BookOpenText, CircleHelp, Download, Languages, Loader2, Mic, Moon, Redo2, SearchCheck, Settings, Square, Sun, Undo2, X } from "lucide-react";
 import type { AnalysisMode, ModelOption, OpenCodeModel, WritingStyle } from "../types";
 import { ModelSettings } from "./ModelSettings";
 
 interface ToolbarProps {
+  onDatabase: () => void;
   style: WritingStyle;
   model: OpenCodeModel | "";
   mode: AnalysisMode;
@@ -32,6 +33,7 @@ interface ToolbarProps {
 }
 
 export function Toolbar({
+  onDatabase,
   style,
   model,
   mode,
@@ -227,6 +229,9 @@ export function Toolbar({
         </div>
 
         <div className="toolbarUtilities">
+          <button type="button" className="databaseButton" onClick={onDatabase} aria-haspopup="dialog">
+            <Database size={15}/> database
+          </button>
           <div className="settingsGroup" ref={settingsRef}>
               <button
                 type="button"

@@ -19,6 +19,7 @@ export async function checkText(
   style: WritingStyle,
   model: OpenCodeModel,
   mode: AnalysisMode,
+  includeFindings = false,
 ): Promise<CheckResponse> {
   const response = await fetch(`${API_BASE}/api/check`, {
     method: "POST",
@@ -30,6 +31,7 @@ export async function checkText(
       style,
       model,
       mode,
+      include_findings: includeFindings,
     }),
   });
 

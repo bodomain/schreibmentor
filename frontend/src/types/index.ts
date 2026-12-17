@@ -55,6 +55,7 @@ export interface Issue {
 }
 
 export interface CheckResponse {
+  learning?: { source: "KI" | "Lokal"; hits: Record<string, number> } | null;
   corrected_text: string;
   explanation: string;
   stats: {

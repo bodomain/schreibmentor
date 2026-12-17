@@ -1,3 +1,5 @@
+import { DatabaseDialog } from "./components/DatabaseDialog";
+import { database, translationEvent, type Profile, type TranslationEvent } from "./services/learning";
 import { useRef, useState, useEffect } from "react";
 import { ArrowRightLeft, BookOpenText, CircleCheck, Languages, Loader2, SearchCheck } from "lucide-react";
 import type {
@@ -134,6 +136,29 @@ function computeStats(value: string) {
 }
 
 export function App() {
+  const [profile, setProfile] = useState<Profile>();
+  const [databaseOpen, openDatabase] = useState(false);
+  const [event, setEvent] = useState<TranslationEvent>();
+  const [pendingCheck, setPendingCheck] = useState<{
+    id: string; draft_id: string; generation: string; language: string;
+  }>();
+  const [bookmarks, setBookmarks] = useState<string[]>([]);
+
+  function clearPending() {
+    setPendingCheck(undefined);
+    setEvent(undefined);
+    setBookmarks([]);
+  }
+  const draft = useRef("");
+  const swapped = useRef("");
+  const autoTimer = useRef<number | undefined>(undefined);
+  useEffect(() => {
+    const load = () => { void database<Profile>("/settings").then(setProfile).catch(() => {}); };
+    load();
+    window.addEventListener("focus", load);
+    return () => window.removeEventListener("focus", load);
+  }, []);
+
   const [text, setText] = useState(starterText);
   const [languageDirection, setLanguageDirection] = useState<LanguageDirection>("DE-DE");
   const [style, setStyle] = useState<WritingStyle>("Neutral");
@@ -174,6 +199,8 @@ export function App() {
   const translationControllerRef = useRef<AbortController | null>(null);
   const translationSequenceRef = useRef(0);
   const { source: sourceLanguage, target: targetLanguage } = languagesFor(languageDirection);
+  const activeEvent = event && event.payload.generation === profile?.settings.translation.generation
+    && followUpContext?.originalText === text ? event : undefined;
 
   useEffect(() => {
     textRef.current = text;
@@ -270,7 +297,41 @@ export function App() {
     };
   }, [isResizing]);
 
+  function acceptResult() {
+    const current = followUpContext?.originalText === text && followUpContext.mode === mode;
+    const writing = current && pendingCheck && analysis.learning &&
+      pendingCheck.generation === profile?.settings.writing.generation;
+    const acceptedText = {
+      original_text: text,
+      corrected_text: analysis.corrected_text,
+      explanation: followUpContext?.explanation ?? "",
+    };
+    const request = activeEvent && mode === "Übersetzen"
+      ? database<{ saved: boolean }>("/translations", "POST", {
+          ...activeEvent.payload, ...acceptedText, trigger: "accept", key: activeEvent.exact, bookmarks,
+        })
+      : writing
+        ? database<{ saved: boolean }>("/checks", "POST", {
+            ...pendingCheck, ...analysis.learning, ...acceptedText, word_count: analysis.stats.words,
+          })
+        : undefined;
+    commitText(analysis.corrected_text);
+    if (request) {
+      void request.then(({ saved }) => setStatusMessage(saved
+        ? "Übernommen und im Lernprofil gespeichert."
+        : "Übernommen. Dieser Eintrag wurde schon gezählt."))
+        .catch(() => setStatusMessage("Übernommen. Lerndaten konnten nicht gespeichert werden."));
+    }
+  }
+
   function commitText(nextText: string) {
+    if (!nextText.trim() || !text.trim() || text === starterText) draft.current = "";
+    swapped.current = "";
+    clearPending();
+    if (mode === "Übersetzen") {
+      cancelTranslationRequest();
+      setIsChecking(false);
+    }
     setUndoStack((stack) => [...stack.slice(-24), text]);
     setRedoStack([]);
     setRevision(null);
@@ -293,6 +354,7 @@ export function App() {
         return;
       }
       cancelTranslationRequest();
+      clearPending();
       const controller = new AbortController();
       translationControllerRef.current = controller;
       const sequence = translationSequenceRef.current;
@@ -317,6 +379,11 @@ export function App() {
           stats: computeStats(nextText),
           comments: [],
         });
+        if (profile?.settings.translation.enabled && payload.translation.trim() &&
+            (!options.auto || swapped.current !== nextText) && nextText !== starterText) {
+          const item = translationEvent(profile, languageDirection, nextText, payload.translation);
+          setEvent(item);
+        }
         setAlternatives(payload.alternatives);
         setRevision(null);
         setFollowUpContext({
@@ -351,11 +418,19 @@ export function App() {
       return;
     }
     cancelTranslationRequest();
+    clearPending();
     setIsChecking(true);
     setError(undefined);
     setStatusMessage(mode === "Lektorieren" ? "Lektorat gestartet …" : "Prüfung gestartet …");
     try {
-      const payload = await checkText(nextText, sourceLanguage, targetLanguage, style, model, mode);
+      const writing = profile?.settings.writing;
+      const collect = writing?.enabled && mode === "Prüfen" && nextText !== starterText;
+      const pending = collect ? {
+        generation: writing.generation, draft_id: draft.current ||= crypto.randomUUID(),
+        id: crypto.randomUUID(), language: sourceLanguage,
+      } : undefined;
+      const payload = await checkText(nextText, sourceLanguage, targetLanguage, style, model, mode, collect);
+      setPendingCheck(payload.learning ? pending : undefined);
       const comments = payload.comments ?? [];
       setAnalysis({ ...payload, comments });
       setAlternatives([]);
@@ -388,6 +463,7 @@ export function App() {
     const now = Date.now();
     if (now - lastCheckTriggerAt.current < 500) return;
     lastCheckTriggerAt.current = now;
+    window.clearTimeout(autoTimer.current);
     void runCheck();
   }
 
@@ -409,10 +485,10 @@ export function App() {
       return;
     }
     if (sourceLanguage === targetLanguage) return;
-    const timer = window.setTimeout(() => {
+    autoTimer.current = window.setTimeout(() => {
       void runCheck(text, { auto: true });
     }, 650);
-    return () => window.clearTimeout(timer);
+    return () => window.clearTimeout(autoTimer.current);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [text, mode, autoTranslate, model, sourceLanguage, targetLanguage, style]);
 
@@ -579,6 +655,7 @@ export function App() {
     const { source, target } = languagesFor(nextDirection);
     cancelTranslationRequest();
     setIsChecking(false);
+    clearPending();
     setMode(nextMode);
     setLanguageDirection(nextDirection);
     setAlternatives([]);
@@ -654,6 +731,7 @@ export function App() {
     changeLanguageDirection(pairFor(targetLanguage, sourceLanguage));
     if (previousTranslation) {
       commitText(previousTranslation);
+      swapped.current = previousTranslation;
       setAnalysis({
         corrected_text: previousText,
         explanation: "Sprachen und Text wurden getauscht.",
@@ -682,6 +760,7 @@ export function App() {
     if (previous === undefined) return;
     setRedoStack((stack) => [...stack, text]);
     setUndoStack((stack) => stack.slice(0, -1));
+    clearPending();
     setText(previous);
   }
 
@@ -690,6 +769,7 @@ export function App() {
     if (next === undefined) return;
     setUndoStack((stack) => [...stack, text]);
     setRedoStack((stack) => stack.slice(0, -1));
+    clearPending();
     setText(next);
   }
 
@@ -713,7 +793,10 @@ export function App() {
 
   return (
     <main className="appShell">
+      {databaseOpen && <DatabaseDialog initialScope={mode === "Übersetzen" ? languageDirection : sourceLanguage}
+        onProfile={setProfile} onClose={() => openDatabase(false)} />}
       <Toolbar
+        onDatabase={() => openDatabase(true)}
         style={style}
         model={model}
         mode={mode}
@@ -823,7 +906,11 @@ export function App() {
       </header>
 
       <section className="workspace" aria-label="Schreibarbeitsfläche">
-        <div className="editorPane" style={{ flex: `${splitRatio} 1 0%` }}>
+        <div onPasteCapture={e => {
+          const field = e.target;
+          if (field instanceof HTMLTextAreaElement && field.selectionStart === 0 && field.selectionEnd === field.value.length)
+            draft.current = "";
+        }} className="editorPane" style={{ flex: `${splitRatio} 1 0%` }}>
           <TextEditor
             text={text}
             mode={mode}
@@ -863,12 +950,26 @@ export function App() {
             stats={computeStats(text)}
             followUpContext={followUpContext}
             followUpKey={followUpKey}
-            onUseCorrection={() => commitText(analysis.corrected_text)}
+            onUseCorrection={acceptResult}
             onTargetLanguageChange={changeTargetLanguage}
             onAutoTranslateChange={setAutoTranslate}
-            onSelectTranslation={(translation) =>
-              setAnalysis((current) => ({ ...current, corrected_text: translation }))
-            }
+            bookmarks={activeEvent && profile && activeEvent.matches.length > 0 &&
+              <div className="learnBookmarks">{activeEvent.matches.map(key => {
+                const [de, en] = profile.catalog[key];
+                const selected = bookmarks.includes(key);
+                return <button key={key} aria-pressed={selected} onClick={() =>
+                  setBookmarks(prev => prev.includes(key) ? prev.filter(k => k !== key) : [...prev, key])}>
+                  {selected ? "✓ Beim Übernehmen merken" : "Beim Übernehmen merken"} · {de} / {en}
+                </button>;
+              })}</div>}
+            onSelectTranslation={(translation) => {
+              if (activeEvent && profile) {
+                const updated = translationEvent(profile, languageDirection, text, translation);
+                setEvent({ ...updated, payload: activeEvent.payload });
+                setBookmarks(prev => prev.filter(key => updated.matches.includes(key)));
+              }
+              setAnalysis((current) => ({ ...current, corrected_text: translation }));
+            }}
           />
         </div>
       </section>

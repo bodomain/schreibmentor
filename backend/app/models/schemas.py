@@ -55,6 +55,7 @@ Severity = Literal["Fehler", "Warnung", "Vorschlag"]
 
 
 class CheckRequest(BaseModel):
+    include_findings: bool = False
     text: str = Field(default="", max_length=50_000)
     source_language: Language = Language.de
     target_language: Language = Language.de
@@ -83,7 +84,13 @@ class EditorialComment(BaseModel):
     suggestion: str = ""
 
 
+class CheckFindings(BaseModel):
+    source: Literal["KI", "Lokal"]
+    hits: dict[str, int]
+
+
 class CheckResponse(BaseModel):
+    learning: CheckFindings | None = None
     corrected_text: str
     explanation: str
     stats: dict[str, int]

@@ -3,8 +3,12 @@ import os
 
 from fastapi import APIRouter, HTTPException, Query
 
+from starlette.concurrency import run_in_threadpool
+
+from app.services.learning import confirmed_rules
 from app.models.schemas import (
     AnalysisMode,
+    CheckFindings,
     CheckRequest,
     CheckResponse,
     FollowUpRequest,
@@ -31,6 +35,7 @@ logger = logging.getLogger("duden_mentor.text_analysis")
 @router.post("/check", response_model=CheckResponse)
 async def check_text(payload: CheckRequest) -> CheckResponse:
     comments = []
+    source = "KI"
     try:
         logger.warning(
             "OpenCode text request start mode=%s model=%s text_length=%s",
@@ -60,6 +65,7 @@ async def check_text(payload: CheckRequest) -> CheckResponse:
         logger.warning("OpenCode text request done mode=%s corrected_length=%s", payload.mode.value, len(fixed))
 
     except Exception as caught:
+        source = "Lokal"
         logger.exception("OpenCode text request failed; returning local result mode=%s", payload.mode.value)
         if payload.mode == AnalysisMode.edit:
             fixed, explanation, comments = editorial_review(payload.text, payload.source_language, payload.style)
@@ -76,10 +82,17 @@ async def check_text(payload: CheckRequest) -> CheckResponse:
         if isinstance(caught, LLMProviderError):
             explanation = f"{caught} {explanation}"
 
+    stats = text_stats(payload.text)
+    learning = None
+    if (payload.mode == AnalysisMode.check and payload.source_language == payload.target_language
+            and payload.source_language.value in ("DE", "EN") and payload.text.strip()
+            and payload.include_findings):
+        learning = CheckFindings(source=source, hits=await run_in_threadpool(confirmed_rules, payload, fixed))
     return CheckResponse(
+        learning=learning,
         corrected_text=fixed,
         explanation=explanation,
-        stats=text_stats(payload.text),
+        stats=stats,
         comments=comments,
     )
 

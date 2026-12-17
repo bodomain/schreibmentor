@@ -9,6 +9,9 @@ if [ ! -f .env ] && [ -f .env.example ]; then
 fi
 
 if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then
+  if [ -z "${POSTGRES_PASSWORD:-}" ] && ! grep -q '^POSTGRES_PASSWORD=.' .env; then
+    printf '\nPOSTGRES_PASSWORD=%s\n' "$(od -An -N32 -tx1 /dev/urandom | tr -d ' \n')" >> .env
+  fi
   echo "[start] Starting via Docker Compose..."
   # Image builds use host networking because bridge DNS does not resolve here.
   # Buildx refuses that unless --allow=network.host is passed, and
@@ -41,8 +44,8 @@ echo "[start] Setting up backend venv..."
 cd backend
 if [ ! -d .venv ]; then
   python3 -m venv .venv
-  .venv/bin/pip install --quiet -r requirements.txt
 fi
+.venv/bin/python -m pip install --quiet -r requirements.txt
 
 echo "[start] Installing frontend dependencies..."
 cd ../frontend

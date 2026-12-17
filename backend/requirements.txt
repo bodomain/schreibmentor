@@ -5,3 +5,4 @@ pydantic==2.10.4
 python-dotenv==1.1.1
 python-multipart==0.0.20
 langdetect==1.0.9
+psycopg[binary]==3.3.10

@@ -1,9 +1,30 @@
+volumes:
+  learning_data:
+
 services:
+  postgres:
+    image: postgres:15-alpine
+    network_mode: host
+    command: ["postgres", "-c", "listen_addresses=127.0.0.1", "-p", "8620"]
+    environment:
+      POSTGRES_DB: mentor
+      POSTGRES_USER: mentor
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Bitte zuerst ./start.sh ausführen}
+    volumes:
+      - learning_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -p 8620 -U mentor"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+
   backend:
     build:
       context: ./backend
       network: host
     environment:
+      DATABASE_URL: postgresql://mentor:${POSTGRES_PASSWORD}@127.0.0.1:8620/mentor
       OPENCODE_API_KEY: ${OPENCODE_API_KEY:-}
       OPENCODE_GO_API_KEY: ${OPENCODE_GO_API_KEY:-}
       OPENAI: ${OPENAI:-}
