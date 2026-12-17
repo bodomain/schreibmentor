@@ -79,7 +79,7 @@ export function Toolbar({
 
   useEffect(() => {
     if (!settingsOpen) return;
-    function handlePointerDown(event: PointerEvent) {
+    function closeOutside(event: PointerEvent | FocusEvent) {
       if (settingsRef.current && !settingsRef.current.contains(event.target as Node)) {
         setSettingsOpen(false);
       }
@@ -87,17 +87,19 @@ export function Toolbar({
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") setSettingsOpen(false);
     }
-    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("focusin", closeOutside);
     document.addEventListener("keydown", handleKeyDown);
     return () => {
-      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("focusin", closeOutside);
       document.removeEventListener("keydown", handleKeyDown);
     };
   }, [settingsOpen]);
 
   useEffect(() => {
     if (!shortcutsOpen) return;
-    function handlePointerDown(event: PointerEvent) {
+    function closeOutside(event: PointerEvent | FocusEvent) {
       if (shortcutsRef.current && !shortcutsRef.current.contains(event.target as Node)) {
         setShortcutsOpen(false);
       }
@@ -105,10 +107,12 @@ export function Toolbar({
     function handleKeyDown(event: KeyboardEvent) {
       if (event.key === "Escape") setShortcutsOpen(false);
     }
-    document.addEventListener("pointerdown", handlePointerDown);
+    document.addEventListener("pointerdown", closeOutside);
+    document.addEventListener("focusin", closeOutside);
     document.addEventListener("keydown", handleKeyDown);
     return () => {
-      document.removeEventListener("pointerdown", handlePointerDown);
+      document.removeEventListener("pointerdown", closeOutside);
+      document.removeEventListener("focusin", closeOutside);
       document.removeEventListener("keydown", handleKeyDown);
     };
   }, [shortcutsOpen]);
@@ -300,6 +304,10 @@ export function Toolbar({
                   <span>Die wichtigsten Shortcuts auf einen Blick.</span>
                 </div>
                 <div className="shortcutsList">
+                  <div className="shortcutRow">
+                    <kbd>F2</kbd>
+                    <span>Ausgangstext fokussieren</span>
+                  </div>
                   <div className="shortcutRow">
                     <kbd>{isMac ? "⌘" : "Strg"} + <kbd>↵</kbd></kbd>
                     <span>Text prüfen / lektorieren / übersetzen</span>

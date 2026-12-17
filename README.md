@@ -4,6 +4,8 @@ Ein Duden-Mentor inspirierter Schreibassistent fuer deutsche und englische Texte
 
 ## Funktionen
 
+Mit **F2** springst du in allen drei Modi zum Ausgangstext. Cursorposition, Auswahl und Vim-Modus bleiben erhalten.
+
 - Textanalyse fuer Rechtschreibung, Grammatik, Zeichensetzung und Stil
 - Rueckfragen zu den Hinweisen einer Pruefung oder eines Lektorats
 - Eigener Lektoratsmodus fuer Ausdruck, Stil und Lesbarkeit mit begruendeten Kommentaren und Formulierungsvorschlaegen

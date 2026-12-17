@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import type { AnalysisMode, Language } from "../types";
 import { htmlLang } from "../languages";
 import { useVimTextarea } from "../hooks/useVimTextarea";
@@ -30,6 +31,19 @@ export function TextEditor({
   const isTranslationMode = mode === "Übersetzen";
   const vim = useVimTextarea({ text, onTextChange, onUndo, onRedo });
 
+  const { textareaRef } = vim;
+
+  useEffect(() => {
+    function focusSource(event: KeyboardEvent) {
+      if (event.key !== "F2" || event.ctrlKey || event.metaKey || event.altKey || event.shiftKey ||
+          event.defaultPrevented || event.isComposing || document.querySelector("dialog[open]")) return;
+      event.preventDefault();
+      textareaRef.current?.focus();
+    }
+    document.addEventListener("keydown", focusSource);
+    return () => document.removeEventListener("keydown", focusSource);
+  }, [textareaRef]);
+
   return (
     <section className="panel editorCard" aria-label="Texteditor">
       <header className="panelHeader">
@@ -46,7 +60,9 @@ export function TextEditor({
         />
       </header>
       <textarea
-        ref={vim.textareaRef}
+        ref={textareaRef}
+        aria-label="Ausgangstext"
+        aria-keyshortcuts="F2"
         className={`textInput${vim.vimMode === "normal" ? " vimNormal" : ""}`}
         value={text}
         spellCheck={false}
